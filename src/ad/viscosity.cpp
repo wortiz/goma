@@ -30,11 +30,12 @@
 #include "std.h"
 
 ADType sst_viscosity(const ADType &Omega, const ADType &F2) {
-  ADType omega = std::max(1e-20, ad_fv->turb_omega);
+  ADType omega = std::max(upd->turbulent_info->omega_floor, ad_fv->turb_omega);
   ADType k = std::max(1e-20, ad_fv->turb_k);
   dbl rho = density(NULL, tran->time_value);
   dbl a1 = 0.31;
-  ADType mu_turb = mp->viscosity + rho * a1 * k / (std::max(a1 * omega, Omega * F2));
+  // eddy viscosity only, callers add the molecular viscosity where needed
+  ADType mu_turb = rho * a1 * k / (std::max(a1 * omega, Omega * F2));
   return mu_turb;
 }
 
@@ -305,10 +306,10 @@ ADType ad_viscosity(struct Generalized_Newtonian *gn_local, ADType gamma_dot[DIM
         Omega += W[i][j] * W[i][j];
       }
     }
-    Omega = sqrt(std::max(Omega, 1e-20));
+    Omega = sqrt(std::max(2.0 * Omega, 1e-20)); // vorticity magnitude sqrt(2 W:W)
     ADType F1, F2;
     compute_sst_blending(F1, F2);
-    mu = sst_viscosity(Omega, F2);
+    mu = mp->viscosity + sst_viscosity(Omega, F2);
     // mu = ad_only_turb_k_omega_viscosity();
   } else if (gn_local->ConstitutiveEquation == TURBULENT_SA ||
              gn_local->ConstitutiveEquation == TURBULENT_SA_DYNAMIC) {

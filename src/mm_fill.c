@@ -2566,16 +2566,20 @@ Revised:         Summer 1998, SY Tam (UNM)
 #endif
     }
     if (pde[R_TURB_K] || pde[R_TURB_OMEGA]) {
-      err = assemble_k_omega_sst_modified(time_value, theta, delta_t, &pg_data);
-      // err = ad_assemble_turb_k_omega_modified(time_value, theta, delta_t, &pg_data);
 #ifdef GOMA_ENABLE_SACADO
-      // err = ad_assemble_k_omega_sst_modified(time_value, theta, delta_t, &pg_data);
+      if (upd->AutoDiff) {
+        /* full Jacobian through automatic differentiation */
+        err = ad_assemble_k_omega_sst_modified(time_value, theta, delta_t, &pg_data);
+      } else {
+        /* hand coded, only diagonal k-k and omega-omega Jacobian blocks */
+        err = assemble_k_omega_sst_modified(time_value, theta, delta_t, &pg_data);
+      }
 #else
       GOMA_EH(-1, "TURB_K requires Sacado for assembly");
 #endif
-      GOMA_EH(err, "assemble_turb_k");
+      GOMA_EH(err, "assemble_k_omega_sst_modified");
 #ifdef CHECK_FINITE
-      err = CHECKFINITE("assemble_spalart_allmaras");
+      err = CHECKFINITE("assemble_k_omega_sst_modified");
       if (err)
         return -1;
 #endif

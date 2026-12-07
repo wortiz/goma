@@ -3411,6 +3411,25 @@ void rd_turbulent_specs(FILE *ifp, char *input) {
   } else {
     upd->turbulent_info->omega_inf = 0.0;
   }
+
+  iread = look_for_optional(ifp, "Turbulence Omega Floor", input, '=');
+  if (iread == 1) {
+    if (fscanf(ifp, "%lf", &(upd->turbulent_info->omega_floor)) != 1) {
+      GOMA_EH(GOMA_ERROR, "Error reading Turbulence Omega Floor");
+    }
+    if (upd->turbulent_info->omega_floor <= 0.0) {
+      GOMA_EH(GOMA_ERROR, "Turbulence Omega Floor must be positive, found %g",
+              upd->turbulent_info->omega_floor);
+    }
+    snprintf(echo_string, MAX_CHAR_ECHO_INPUT, "%s = %g", "Turbulence Omega Floor",
+             upd->turbulent_info->omega_floor);
+    ECHO(echo_string, echo_file);
+  } else {
+    upd->turbulent_info->omega_floor = 1.0e-8;
+    snprintf(echo_string, MAX_CHAR_ECHO_INPUT, "%s = %g (default)", "Turbulence Omega Floor",
+             upd->turbulent_info->omega_floor);
+    ECHO(echo_string, echo_file);
+  }
 }
 /*
  * rd_elem_quality_specs -- read input file for element quality specifications

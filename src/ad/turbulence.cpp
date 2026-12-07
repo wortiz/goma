@@ -231,13 +231,16 @@ extern "C" void ad_sa_wall_func(double func[DIM],
   // }
 }
 
+/* Wall value of omega from Menter (1994), omega_w = 60 nu / (beta1 dy1^2),
+ * dy1 is the height of the first element off the wall */
 extern "C" void ad_omega_wall_func(double func[DIM],
-                                   double d_func[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE]) {
+                                   double d_func[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE],
+                                   double dy1) {
 
-  ADType d = std::max(fv->wall_distance, 0.0004);
-  dbl nu = 1.5e-5;
+  dbl rho = density(NULL, tran->time_value);
+  dbl nu = mp->viscosity / rho;
   dbl beta1 = 0.075;
-  ADType r = ad_fv->turb_omega - 6 * nu / (beta1 * d * d);
+  ADType r = ad_fv->turb_omega - 60.0 * nu / (beta1 * dy1 * dy1);
   func[0] = r.val();
   for (int j = 0; j < ei[pg->imtrx]->dof[TURB_OMEGA]; j++) {
     d_func[0][TURB_OMEGA][j] = r.dx(ad_fv->offset[TURB_OMEGA] + j);
@@ -1641,7 +1644,7 @@ void compute_sst_blending(ADType &F1, ADType &F2) {
   for (int i = 0; i < DIM; i++) {
     grad_k_dot_grad_omega += ad_fv->grad_turb_k[i] * ad_fv->grad_turb_omega[i];
   }
-  ADType omega = std::max(1e-20, ad_fv->turb_omega);
+  ADType omega = std::max(upd->turbulent_info->omega_floor, ad_fv->turb_omega);
   ADType k = std::max(1e-20, ad_fv->turb_k);
   dbl sigma_omega2 = 0.856;
   dbl beta_star = 0.09;
@@ -1735,7 +1738,7 @@ extern "C" int ad_assemble_k_omega_sst_modified(dbl time_value, /* current time 
       Omega += W[i][j] * W[i][j];
     }
   }
-  Omega = sqrt(std::max(Omega, 1e-20));
+  Omega = sqrt(std::max(2.0 * Omega, 1e-20)); // vorticity magnitude sqrt(2 W:W)
 
   dbl mu = mp->viscosity;
 
@@ -1744,7 +1747,7 @@ extern "C" int ad_assemble_k_omega_sst_modified(dbl time_value, /* current time 
     grad_k_dot_grad_omega += ad_fv->grad_turb_k[i] * ad_fv->grad_turb_omega[i];
   }
 
-  ADType omega = std::max(1e-20, ad_fv->turb_omega);
+  ADType omega = std::max(upd->turbulent_info->omega_floor, ad_fv->turb_omega);
   ADType k = std::max(1e-20, ad_fv->turb_k);
   dbl sigma_omega1 = 0.5;
   dbl sigma_omega2 = 0.856;
@@ -1885,7 +1888,7 @@ extern "C" int ad_assemble_k_omega_sst_modified(dbl time_value, /* current time 
 
       /* Assemble source terms */
       // Production - Destruction
-      ADType src = Plim - beta_star * rho * omega * fv_old->turb_k;
+      ADType src = Plim - beta_star * rho * omega * k;
       src *= -wt_func * d_area;
       src *= pd->etm[pg->imtrx][eqn][(LOG2_SOURCE)];
 
@@ -2025,7 +2028,7 @@ extern "C" int ad_assemble_k_omega_sst_modified(dbl time_value, /* current time 
         adv *= pd->etm[pg->imtrx][eqn][(LOG2_ADVECTION)];
 
         /* Assemble source terms */
-        ADType src = (gamma * rho / mu_turb) * Plim - beta * rho * omega * omega +
+        ADType src = gamma * rho * Omega * Omega - beta * rho * omega * omega +
                      2 * (1 - F1) * (rho * sigma_omega2 / omega) * grad_k_dot_grad_omega;
         // penalty for near wall
         // if (d < 0.4) {

@@ -386,11 +386,11 @@ double viscosity(struct Generalized_Newtonian *gn_local,
           Omega += W[i][j] * W[i][j];
         }
       }
-      Omega = sqrt(fmax(Omega, 1e-20));
+      Omega = sqrt(fmax(2.0 * Omega, 1e-20)); /* vorticity magnitude sqrt(2 W:W) */
 
       dbl F1, F2;
       compute_sst_blending(&F1, &F2);
-      mu = sst_viscosity(Omega, F2);
+      mu = mp->viscosity + sst_viscosity(Omega, F2);
 #ifdef GOMA_ENABLE_SACADO
       // mu = ad_turb_k_omega_sst_viscosity(d_mu);
 #else

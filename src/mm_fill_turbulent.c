@@ -670,7 +670,7 @@ void compute_sst_blending(dbl *F1, dbl *F2) {
   for (int i = 0; i < DIM; i++) {
     grad_k_dot_grad_omega += fv_old->grad_turb_k[i] * fv_old->grad_turb_omega[i];
   }
-  dbl omega = fmax(1e-20, fv_old->turb_omega);
+  dbl omega = fmax(upd->turbulent_info->omega_floor, fv_old->turb_omega);
   dbl k = fmax(1e-20, fv_old->turb_k);
   dbl sigma_omega2 = 0.856;
   dbl beta_star = 0.09;
@@ -689,11 +689,12 @@ void compute_sst_blending(dbl *F1, dbl *F2) {
 }
 
 dbl sst_viscosity(const dbl Omega_old, const dbl F2) {
-  dbl omega = fmax(1e-20, fv_old->turb_omega);
+  dbl omega = fmax(upd->turbulent_info->omega_floor, fv_old->turb_omega);
   dbl k = fmax(1e-20, fv_old->turb_k);
   dbl rho = density(NULL, tran->time_value);
   dbl a1 = 0.31;
-  dbl mu_turb = mp->viscosity + rho * a1 * k / (fmax(a1 * omega, Omega_old * F2));
+  /* eddy viscosity only, callers add the molecular viscosity where needed */
+  dbl mu_turb = rho * a1 * k / (fmax(a1 * omega, Omega_old * F2));
   return mu_turb;
 }
 
@@ -715,10 +716,12 @@ int assemble_k_omega_sst_modified(dbl time_value, /* current time */
 
   dbl rho = density(NULL, time_value);
 
-  double W[DIM][DIM];
+  /* calc_sa_S returns sqrt(0.5 X:X), so pass X = grad_v - grad_v^T = 2 W to get the
+   * vorticity magnitude Omega = sqrt(2 W:W) */
+  double two_W[DIM][DIM];
   for (int i = 0; i < DIM; i++) {
     for (int j = 0; j < DIM; j++) {
-      W[i][j] = 0.5 * (fv->grad_v[i][j] - fv->grad_v[j][i]);
+      two_W[i][j] = (fv->grad_v[i][j] - fv->grad_v[j][i]);
     }
   }
 
@@ -726,7 +729,7 @@ int assemble_k_omega_sst_modified(dbl time_value, /* current time */
   dbl d_Omega_dm[DIM][MDE];
 
   double Omega = 0.0;
-  calc_sa_S(&Omega, W, d_Omega_dv, d_Omega_dm);
+  calc_sa_S(&Omega, two_W, d_Omega_dv, d_Omega_dm);
 
   dbl mu = mp->viscosity;
 
@@ -735,7 +738,7 @@ int assemble_k_omega_sst_modified(dbl time_value, /* current time */
     grad_k_dot_grad_omega += fv_old->grad_turb_k[i] * fv_old->grad_turb_omega[i];
   }
 
-  dbl omega = fmax(1e-20, fv_old->turb_omega);
+  dbl omega = fmax(upd->turbulent_info->omega_floor, fv_old->turb_omega);
   dbl sigma_omega1 = 0.5;
   dbl sigma_omega2 = 0.856;
   dbl sigma_k1 = 0.85;
@@ -758,15 +761,11 @@ int assemble_k_omega_sst_modified(dbl time_value, /* current time */
   dbl beta = beta1 * F1 + beta2 * (1 - F1);
 
   dbl gamma = gamma1 * F1 + gamma2 * (1 - F1);
-  dbl omega_old = fmax(1e-20, fv_old->turb_omega);
+  dbl omega_old = fmax(upd->turbulent_info->omega_floor, fv_old->turb_omega);
   dbl k_old = fmax(1e-20, fv_old->turb_k);
-
-  dbl d = fv->wall_distance;
-  dbl exp_diff = 1 * 1e-4 * exp(-3000 * d);
 
   dbl P = mu_turb * Omega * Omega;
   dbl Plim_k = fmin(P, 10 * beta_star * rho * fv->turb_omega * k_old);
-  dbl Plim_omega = P;
 
   SUPG_terms supg_terms;
   supg_tau_shakib(&supg_terms, pd->Num_Dim, dt, mu + sigma_omega * mu_turb, TURB_OMEGA);
@@ -981,7 +980,7 @@ int assemble_k_omega_sst_modified(dbl time_value, /* current time */
       adv *= pd->etm[pg->imtrx][eqn][(LOG2_ADVECTION)];
 
       /* Assemble source terms */
-      dbl src = (gamma * rho / mu_turb) * Plim_omega - beta * rho * omega * fv->turb_omega +
+      dbl src = gamma * rho * Omega * Omega - beta * rho * omega * fv->turb_omega +
                 2 * (1 - F1) * (rho * sigma_omega2 / omega_old) * grad_k_dot_grad_omega;
       // penalty for near wall
       // if (d < 0.4) {
@@ -999,7 +998,7 @@ int assemble_k_omega_sst_modified(dbl time_value, /* current time */
       /* Assemble diffusion terms */
       dbl diff = 0.0;
       for (int p = 0; p < VIM; p++) {
-        diff += bf[eqn]->grad_phi[i][p] * (mu + mu_turb * sigma_omega + vshock_w + exp_diff) *
+        diff += bf[eqn]->grad_phi[i][p] * (mu + mu_turb * sigma_omega + vshock_w) *
                 fv->grad_turb_omega[p];
         // + bf[eqn]->grad_phi[i][p] * vshock_w * gs_inner_dot[p];
       }
@@ -1058,7 +1057,7 @@ int assemble_k_omega_sst_modified(dbl time_value, /* current time */
         /* Assemble diffusion terms */
         dbl diff = 0.0;
         for (int p = 0; p < VIM; p++) {
-          diff += bf[eqn]->grad_phi[i][p] * (mu + mu_turb * sigma_omega + vshock_w + exp_diff) *
+          diff += bf[eqn]->grad_phi[i][p] * (mu + mu_turb * sigma_omega + vshock_w) *
                   bf[eqn]->grad_phi[j][p];
           // + bf[eqn]->grad_phi[i][p] * vshock_w * gs_inner_dot[p];
         }
@@ -1115,8 +1114,8 @@ int assemble_k_omega_sst_modified(dbl time_value, /* current time */
         adv *= pd->etm[pg->imtrx][eqn][(LOG2_ADVECTION)];
 
         /* Assemble source terms */
-        // Production - Destruction
-        dbl src = -beta * rho * omega * bf[var]->phi[j];
+        // Production - Destruction, d/dk of -beta_star * rho * omega * k
+        dbl src = -beta_star * rho * fv->turb_omega * bf[var]->phi[j];
         src *= -wt_func * d_area;
         src *= pd->etm[pg->imtrx][eqn][(LOG2_SOURCE)];
 

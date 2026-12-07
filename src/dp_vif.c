@@ -1038,6 +1038,7 @@ void noahs_ark(void) {
   ddd_add_member(n, &(upd->turbulent_info->num_side_sets), 1, MPI_INT);
   ddd_add_member(n, &(upd->turbulent_info->k_inf), 1, MPI_DOUBLE);
   ddd_add_member(n, &(upd->turbulent_info->omega_inf), 1, MPI_DOUBLE);
+  ddd_add_member(n, &(upd->turbulent_info->omega_floor), 1, MPI_DOUBLE);
   ddd_add_member(n, &(upd->solver_info->icntl), 60, MPI_INT);
   ddd_add_member(n, &(upd->solver_info->icntl_user_set), 60, MPI_INT);
   ddd_add_member(n, &(upd->solver_info->cntl), 7, MPI_DOUBLE);

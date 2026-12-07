@@ -823,6 +823,7 @@ typedef struct turbulent_information {
   int use_internal_wall_distance;
   double omega_inf;
   double k_inf;
+  double omega_floor; /* minimum value of TURB_OMEGA used in assembly and post-step flooring */
 } turbulent_information;
 
 typedef struct solver_information {
