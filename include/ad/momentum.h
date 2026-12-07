@@ -87,5 +87,10 @@ void ad_fluid_stress(ADType Pi[DIM][DIM]);
 int ad_momentum_source_term(ADType f[DIM], /* Body force. */
                             dbl time);
 ADType ad_viscosity(struct Generalized_Newtonian *gn_local, ADType gamma_dot[DIM][DIM]);
+int ad_calc_pspg(ADType pspg[DIM],
+                 dbl time_value, /* current time */
+                 dbl tt,         /* time integration parameter */
+                 dbl dt,         /* current time step size */
+                 const PG_DATA *pg_data);
 #endif
 #endif

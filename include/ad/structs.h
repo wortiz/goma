@@ -69,6 +69,9 @@ struct AD_Field_Variables {
   ADType void_fraction_dot;
   ADType grad_void_fraction[DIM];
   ADType grad_turb_omega[DIM];
+  ADType F;
+  ADType F_dot;
+  ADType grad_F[DIM];
   ADType sh_sat_1;
   ADType sh_sat_1_dot;
   ADType grad_sh_sat_1[DIM];

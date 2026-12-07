@@ -411,6 +411,7 @@ if(ENABLE_LAMMPS)
     # settings the coupler requires
     set(BUILD_MPI ON CACHE BOOL "Build MPI version" FORCE)
     set(PKG_GRANULAR ON CACHE BOOL "Build GRANULAR package" FORCE)
+    set(PKG_GRANSURF ON CACHE BOOL "Build GRANSURF package" FORCE)
     set(PKG_EXTRA-DUMP ON CACHE BOOL "Build EXTRA-DUMP package" FORCE)
     set(LAMMPS_SIZES smallbig CACHE STRING "LAMMPS integer sizes" FORCE)
     # Build LAMMPS as a static library without its unit tests. These option names are shared
@@ -571,6 +572,7 @@ set(GOMA_INCLUDES
     include/ac_stability_util.h
     include/ac_update_parameter.h
     include/ad/turbulence.h
+    include/ad/fill.h
     include/ad/porous.h
     include/ad/momentum.h
     include/ad/stabilization.h
@@ -743,6 +745,7 @@ set(GOMA_SOURCES
     src/ac_stability_util.c
     src/ac_update_parameter.c
     src/ad/turbulence.cpp
+    src/ad/fill.cpp
     src/ad/porous.cpp
     src/ad/momentum.cpp
     src/ad/stress.cpp

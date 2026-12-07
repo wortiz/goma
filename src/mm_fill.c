@@ -27,6 +27,7 @@
 
 #include "ac_stability.h"
 #include "ac_stability_util.h"
+#include "ad/fill.h"
 #include "ad/momentum.h"
 #include "ad/porous.h"
 #include "ad/stress.h"
@@ -1173,9 +1174,20 @@ Revised:         Summer 1998, SY Tam (UNM)
           return -1;
 #endif /* CHECK_FINITE */
       } else if (tran->Fill_Equation == FILL_EQN_ADVECT) {
-        err = assemble_fill(theta, delta_t, &pg_data, R_FILL, xi, exo, time_value,
-                            &mass_lumped_penalty);
-        GOMA_EH(err, "assemble_fill");
+        if (upd->AutoDiff) {
+#ifdef GOMA_ENABLE_SACADO
+          err = ad_assemble_fill(theta, delta_t, &pg_data, R_FILL, xi, exo, time_value,
+                                 &mass_lumped_penalty);
+          GOMA_EH(err, "ad_assemble_fill");
+#else
+          GOMA_EH(GOMA_ERROR,
+                  "AutoDiff assembly enabled but Goma not compiled with Sacado support");
+#endif
+        } else {
+          err = assemble_fill(theta, delta_t, &pg_data, R_FILL, xi, exo, time_value,
+                              &mass_lumped_penalty);
+          GOMA_EH(err, "assemble_fill");
+        }
 #ifdef CHECK_FINITE
         err = CHECKFINITE("assemble_fill");
         if (err)

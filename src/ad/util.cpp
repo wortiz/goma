@@ -673,6 +673,32 @@ extern "C" void fill_ad_field_variables() {
     }
   }
 
+  if (pd->gv[FILL]) {
+    ad_fv->F = 0;
+    ad_fv->F_dot = 0;
+    for (int i = 0; i < ei[upd->matrix_index[FILL]]->dof[FILL]; i++) {
+      ad_fv->F += set_ad_or_dbl(*esp->F[i], FILL, i) * bf[FILL]->phi[i];
+
+      if (pd->TimeIntegration != STEADY) {
+        ADType Fdot = set_ad_or_dbl(*esp_dot->F[i], FILL, i);
+        if (af->Assemble_Jacobian == TRUE && ad_fv->total_ad_variables > 0) {
+          Fdot.fastAccessDx(ad_fv->offset[FILL] + i) =
+              (1. + 2. * tran->current_theta) / tran->delta_t;
+        }
+        ad_fv->F_dot += Fdot * bf[FILL]->phi[i];
+      }
+    }
+
+    for (int q = 0; q < DIM; q++) {
+      ad_fv->grad_F[q] = 0;
+    }
+    for (int q = 0; q < pd->Num_Dim; q++) {
+      for (int i = 0; i < ei[upd->matrix_index[FILL]]->dof[FILL]; i++) {
+        ad_fv->grad_F[q] += set_ad_or_dbl(*esp->F[i], FILL, i) * ad_fv->basis[FILL].grad_phi[i][q];
+      }
+    }
+  }
+
   if (pd->gv[PRESSURE]) {
     ad_fv->P = 0;
     for (int i = 0; i < ei[upd->matrix_index[PRESSURE]]->dof[PRESSURE]; i++) {
