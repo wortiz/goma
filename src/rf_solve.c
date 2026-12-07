@@ -51,6 +51,7 @@
 #include "mm_fill_ls.h"
 #include "mm_fill_ptrs.h"
 #include "mm_fill_stress.h"
+#include "mm_fill_turbulent.h"
 #include "mm_fill_util.h"
 #include "mm_flux.h"
 #include "mm_more_utils.h"
@@ -871,6 +872,7 @@ void solve_problem(Exo_DB *exo, /* ptr to the finite element mesh database  */
   /* Set initial guess from an input exodus file or other method on the first call only */
   if (callnum == 1) {
     init_vec(x, cx[0], exo, dpi, x_AC, nAC, &timeValueRead);
+    sst_omega_wall_initialize(exo, dpi, x, pg->imtrx);
 
     /*
      *  Determine if we should use this time as the initial time in the simulation
@@ -1966,16 +1968,21 @@ void solve_problem(Exo_DB *exo, /* ptr to the finite element mesh database  */
       if (converged) {
 
         if (upd->ep[pg->imtrx][TURB_K] >= 0 || upd->ep[pg->imtrx][TURB_OMEGA] >= 0) {
-          /*     Floor values to 0 */
+          /* Floor TURB_K to 0 and TURB_OMEGA to a positive floor, omega = 0 makes
+           * the SST cross diffusion and eddy viscosity singular */
           int floored_values = 0;
           for (int var = TURB_K; var <= TURB_OMEGA; var++) {
+            dbl floor_value = (var == TURB_OMEGA) ? upd->turbulent_info->omega_floor : 0.0;
+            if (var == TURB_OMEGA && upd->turbulent_info->omega_log) {
+              continue; /* ln(omega) needs no floor */
+            }
             for (int mn = 0; mn < upd->Num_Mat; mn++) {
               if (pd_glob[mn]->v[pg->imtrx][var]) {
                 for (i = 0; i < num_total_nodes; i++) {
                   int j = Index_Solution(i, var, 0, 0, mn, pg->imtrx);
 
-                  if (j != -1 && x[j] < 0) {
-                    x[j] = 0.0;
+                  if (j != -1 && x[j] < floor_value) {
+                    x[j] = floor_value;
                     floored_values++;
                   }
                 }

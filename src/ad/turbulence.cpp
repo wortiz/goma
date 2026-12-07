@@ -26,6 +26,7 @@
 #include "mm_as_const.h"
 #include "mm_as_structs.h"
 #include "mm_eh.h"
+#include "rf_solver.h"
 #include "mm_fill_energy.h"
 #include "mm_mp.h"
 #include "mm_mp_structs.h"
@@ -231,13 +232,29 @@ extern "C" void ad_sa_wall_func(double func[DIM],
   // }
 }
 
+/* Wall value of omega from Menter (1994), omega_w = 60 nu / (beta1 dy1^2),
+ * dy1 is the height of the first element off the wall */
 extern "C" void ad_omega_wall_func(double func[DIM],
-                                   double d_func[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE]) {
+                                   double d_func[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE],
+                                   double dy1,
+                                   int node) {
 
-  ADType d = std::max(fv->wall_distance, 0.0004);
-  dbl nu = 1.5e-5;
+  if (dy1 <= 0.0) {
+    // first off-wall node distance from the mesh, see sst_compute_wall_dy1
+    if (upd->turbulent_info->wall_dy1 == NULL) {
+      GOMA_EH(GOMA_ERROR, "OMEGA_WALL_FUNC with automatic wall spacing requires "
+                          "Turbulence Calculate Wall Distance = yes");
+    }
+    dy1 = upd->turbulent_info->wall_dy1[node];
+    if (dy1 <= 0.0) {
+      GOMA_EH(GOMA_ERROR, "OMEGA_WALL_FUNC: node %d is not on a turbulence wall set", node + 1);
+    }
+  }
+  dbl rho = density(NULL, tran->time_value);
+  dbl nu = mp->viscosity / rho;
   dbl beta1 = 0.075;
-  ADType r = ad_fv->turb_omega - 6 * nu / (beta1 * d * d);
+  dbl omega_w = 60.0 * nu / (beta1 * dy1 * dy1);
+  ADType r = ad_fv->turb_omega - (upd->turbulent_info->omega_log ? log(omega_w) : omega_w);
   func[0] = r.val();
   for (int j = 0; j < ei[pg->imtrx]->dof[TURB_OMEGA]; j++) {
     d_func[0][TURB_OMEGA][j] = r.dx(ad_fv->offset[TURB_OMEGA] + j);
@@ -1633,15 +1650,184 @@ ad_assemble_turb_k_omega_modified(dbl time_value, /* current time */
   return (status);
 }
 
+/* Specific dissipation rate omega used by the SST model.
+ *
+ * With "Turbulence Omega Log Formulation" the TURB_OMEGA unknown is ln(omega)
+ * (Bassi et al., Computers & Fluids 34, 2005), so omega = exp(TURB_OMEGA) is
+ * positive for any iterate.  The exponent is bounded to avoid overflow in
+ * wild Newton iterates.  Otherwise TURB_OMEGA is omega, bounded below by the
+ * omega floor. */
+ADType sst_omega(void) {
+  if (upd->turbulent_info->omega_log) {
+    const dbl log_floor = log(upd->turbulent_info->omega_floor);
+    return std::exp(std::min(std::max(ad_fv->turb_omega, log_floor), 50.0));
+  }
+  return std::max(upd->turbulent_info->omega_floor, ad_fv->turb_omega);
+}
+
+/* Smooth positive part of TURB_K used in the eddy viscosity and production,
+ * k+ = (k + sqrt(k^2 + delta^2)) / 2 with delta = 1e-3 nu omega.  A hard
+ * max(k, 0) switches the eddy viscosity on and off when k crosses zero (Q2
+ * undershoots next to walls and corners) and traps Newton in a limit cycle.
+ * delta corresponds to an eddy viscosity of 1e-3 of the molecular one, so
+ * k+ = k wherever the eddy viscosity matters. */
+ADType sst_k_positive(void) {
+  dbl nu = mp->viscosity / density(NULL, tran->time_value);
+  ADType delta = 1e-3 * nu * sst_omega();
+  return 0.5 * (ad_fv->turb_k + sqrt(ad_fv->turb_k * ad_fv->turb_k + delta * delta));
+}
+
+/* Strain rate invariant S = sqrt(2 S_ij S_ij), S_ij = (grad v + grad v^T) / 2,
+ * used by SST-2003 in the eddy viscosity and the production term. */
+ADType sst_strain_rate(void) {
+  ADType S = 0.0;
+  for (int i = 0; i < DIM; i++) {
+    for (int j = 0; j < DIM; j++) {
+      ADType Sij = 0.5 * (ad_fv->grad_v[i][j] + ad_fv->grad_v[j][i]);
+      S += Sij * Sij;
+    }
+  }
+  return sqrt(std::max(2.0 * S, 1e-20));
+}
+
+/* blending functions from the previous time step (mm_fill_turbulent.c) */
+extern "C" void compute_sst_blending(dbl *F1, dbl *F2);
+
+/* Branches of the SST eddy viscosity limiter max(a1 omega, S F2) and of the
+ * production limiter min(P, 10 beta* rho omega k), selected from the previous
+ * time step.  The selected branch is then evaluated with the current solution,
+ * so the residual is smooth within a time step.  In the log layer of an
+ * attached boundary layer a1 omega ~ S F2 (Bradshaw's relation), and
+ * switching branch between Newton iterations traps Newton in a limit cycle.
+ * At steady state the lagged selection equals the current one, so the steady
+ * solution is unchanged.  Steady problems, and the first time step from a
+ * generated initial guess (zero, one, ...), use the current solution, see
+ * sst_lag_switches. */
+bool sst_lag_switches(void) {
+  if (pd->TimeIntegration == STEADY) {
+    return false;
+  }
+  // A guess read from a file (Guess_Flag 4, 5, 6) is a previous solution: lag from
+  // the first step, otherwise a restart switches the lagged terms off for one step
+  // and the solution jumps away from the restart state and back.
+  return tran->time_value_old > tran->init_time || Guess_Flag >= 4;
+}
+
+void sst_old_switches(bool *omega_branch, bool *production_limited) {
+  const dbl a1 = 0.31;
+  const dbl beta_star = 0.09;
+  dbl rho = density(NULL, tran->time_value);
+  dbl nu = mp->viscosity / rho;
+
+  dbl omega_old;
+  if (upd->turbulent_info->omega_log) {
+    omega_old = std::exp(
+        std::min(std::max(fv_old->turb_omega, log(upd->turbulent_info->omega_floor)), 50.0));
+  } else {
+    omega_old = std::max(upd->turbulent_info->omega_floor, fv_old->turb_omega);
+  }
+  dbl delta = 1e-3 * nu * omega_old;
+  dbl k_old = 0.5 * (fv_old->turb_k + sqrt(fv_old->turb_k * fv_old->turb_k + delta * delta));
+
+  dbl S_old = 0.0;
+  for (int i = 0; i < DIM; i++) {
+    for (int j = 0; j < DIM; j++) {
+      dbl Sij = 0.5 * (fv_old->grad_v[i][j] + fv_old->grad_v[j][i]);
+      S_old += Sij * Sij;
+    }
+  }
+  S_old = sqrt(std::max(2.0 * S_old, 1e-20));
+
+  dbl F1_old, F2_old;
+  compute_sst_blending(&F1_old, &F2_old);
+
+  *omega_branch = a1 * omega_old >= S_old * F2_old;
+  dbl mu_turb_old = rho * a1 * k_old / std::max(a1 * omega_old, S_old * F2_old);
+  *production_limited = mu_turb_old * S_old * S_old > 10 * beta_star * rho * omega_old * k_old;
+}
+
+/* Shock capturing diffusivity for the omega equation, evaluated from the
+ * previous time step so it is a constant within the Newton iteration:
+ *   nu_sc = 1/2 h_rgn |v| min(1, h_rgn |grad ln omega|)
+ * with h_rgn the element length in the direction r of grad ln omega (Tezduyar's
+ * DCDD length scale).  Where ln omega changes by O(1) across an element, as in
+ * the shear layer leaving a separation corner, this is first order upwind
+ * diffusion; where omega is resolved it is O(h^2).
+ *
+ * The diffusion acts only along r (DCDD), nu_sc r (r . grad), returned in r.
+ * Applied isotropically, nu_sc sized by a long element along r would also act
+ * across the thin near-wall cells, e.g. at the leading edge of a wall where
+ * ln omega changes along the wall. */
+dbl sst_omega_shock_old(dbl r[DIM]) {
+  for (int i = 0; i < DIM; i++) {
+    r[i] = 0.0;
+  }
+  dbl grad_ln_w[DIM] = {0.0};
+  dbl scale = 1.0;
+  if (!upd->turbulent_info->omega_log) {
+    scale = 1.0 / std::max(upd->turbulent_info->omega_floor, fv_old->turb_omega);
+  }
+  dbl gnorm = 0.0;
+  dbl vnorm = 0.0;
+  for (int i = 0; i < pd->Num_Dim; i++) {
+    grad_ln_w[i] = scale * fv_old->grad_turb_omega[i];
+    gnorm += grad_ln_w[i] * grad_ln_w[i];
+    vnorm += fv_old->v[i] * fv_old->v[i];
+  }
+  gnorm = sqrt(gnorm);
+  vnorm = sqrt(vnorm);
+  if (gnorm < 1e-12) {
+    return 0.0;
+  }
+  dbl rg = 0.0;
+  for (int j = 0; j < ei[pg->imtrx]->dof[TURB_OMEGA]; j++) {
+    for (int i = 0; i < pd->Num_Dim; i++) {
+      rg += std::abs(grad_ln_w[i] / gnorm * bf[TURB_OMEGA]->grad_phi[j][i]);
+    }
+  }
+  dbl h_rgn = 2.0 / std::max(rg, 1e-20);
+  for (int i = 0; i < pd->Num_Dim; i++) {
+    r[i] = grad_ln_w[i] / gnorm;
+  }
+  return 0.5 * h_rgn * vnorm * std::min(1.0, h_rgn * gnorm);
+}
+
+/* grad(omega), grad(omega) = omega grad(ln omega) for the log formulation */
+void sst_grad_omega(ADType grad_omega[DIM]) {
+  ADType scale = upd->turbulent_info->omega_log ? sst_omega() : ADType(1.0);
+  for (int i = 0; i < DIM; i++) {
+    grad_omega[i] = scale * ad_fv->grad_turb_omega[i];
+  }
+}
+
+/* SST blending functions F1 and F2.
+ *
+ * For transient problems F1 and F2 are evaluated from the previous time step
+ * (fv_old) and are constants within the Newton iteration.  The min/max
+ * switches in their arguments otherwise make the residual non-differentiable
+ * and trap Newton in a limit cycle (observed near reattachment on the NASA
+ * TMR backward facing step).  At steady state the lagged values equal the
+ * converged ones, so the steady solution is unchanged.  Steady problems have
+ * no previous step and use the current solution. */
 void compute_sst_blending(ADType &F1, ADType &F2) {
+  if (pd->TimeIntegration != STEADY) {
+    dbl F1_old, F2_old;
+    compute_sst_blending(&F1_old, &F2_old);
+    F1 = F1_old;
+    F2 = F2_old;
+    return;
+  }
+
   dbl mu = mp->viscosity;
   dbl rho = density(NULL, tran->time_value);
 
+  ADType grad_omega[DIM];
+  sst_grad_omega(grad_omega);
   ADType grad_k_dot_grad_omega = 0.;
   for (int i = 0; i < DIM; i++) {
-    grad_k_dot_grad_omega += ad_fv->grad_turb_k[i] * ad_fv->grad_turb_omega[i];
+    grad_k_dot_grad_omega += ad_fv->grad_turb_k[i] * grad_omega[i];
   }
-  ADType omega = std::max(1e-20, ad_fv->turb_omega);
+  ADType omega = sst_omega();
   ADType k = std::max(1e-20, ad_fv->turb_k);
   dbl sigma_omega2 = 0.856;
   dbl beta_star = 0.09;
@@ -1716,36 +1902,32 @@ extern "C" int ad_assemble_k_omega_sst_modified(dbl time_value, /* current time 
   ADType v_d_gv = 0;
   for (int i = 0; i < pd->Num_Dim; i++) {
     for (int j = 0; j < pd->Num_Dim; j++) {
-      v_d_gv += fabs((ad_fv->v[i] - ad_fv->x_dot[i]) * G[i][j] * (ad_fv->v[j] - ad_fv->x_dot[j]));
+      // v.G.v is non-negative (G is positive definite), taking fabs of each term
+      // makes tau_supg non-differentiable wherever a velocity component changes sign
+      v_d_gv += (ad_fv->v[i] - ad_fv->x_dot[i]) * G[i][j] * (ad_fv->v[j] - ad_fv->x_dot[j]);
     }
   }
 
   dbl rho = density(NULL, time_value);
 
-  ADType W[DIM][DIM];
-  for (int i = 0; i < DIM; i++) {
-    for (int j = 0; j < DIM; j++) {
-      W[i][j] = 0.5 * (ad_fv->grad_v[i][j] - ad_fv->grad_v[j][i]);
-    }
-  }
-
-  ADType Omega = 0.0;
-  for (int i = 0; i < DIM; i++) {
-    for (int j = 0; j < DIM; j++) {
-      Omega += W[i][j] * W[i][j];
-    }
-  }
-  Omega = sqrt(std::max(Omega, 1e-20));
+  // SST-2003 uses the strain rate invariant S = sqrt(2 S_ij S_ij) in the
+  // eddy viscosity and in the production P = mu_t S^2
+  ADType S = sst_strain_rate();
 
   dbl mu = mp->viscosity;
 
+  const int omega_log = upd->turbulent_info->omega_log;
+  ADType grad_omega[DIM];
+  sst_grad_omega(grad_omega);
   ADType grad_k_dot_grad_omega = 0.;
   for (int i = 0; i < pd->Num_Dim; i++) {
-    grad_k_dot_grad_omega += ad_fv->grad_turb_k[i] * ad_fv->grad_turb_omega[i];
+    grad_k_dot_grad_omega += ad_fv->grad_turb_k[i] * grad_omega[i];
   }
 
-  ADType omega = std::max(1e-20, ad_fv->turb_omega);
-  ADType k = std::max(1e-20, ad_fv->turb_k);
+  ADType omega = sst_omega();
+  // k kept positive in production and eddy viscosity only, the destruction term
+  // uses the unclipped k so a negative k is driven back to zero (as in SA-neg)
+  ADType k = sst_k_positive();
   dbl sigma_omega1 = 0.5;
   dbl sigma_omega2 = 0.856;
   dbl sigma_k1 = 0.85;
@@ -1761,7 +1943,7 @@ extern "C" int ad_assemble_k_omega_sst_modified(dbl time_value, /* current time 
   ADType F1, F2;
   compute_sst_blending(F1, F2);
 
-  ADType mu_turb = sst_viscosity(Omega, F2);
+  ADType mu_turb = sst_viscosity(S, F2);
 
   ADType sigma_k = sigma_k1 * F1 + sigma_k2 * (1 - F1);
   ADType sigma_omega = sigma_omega1 * F1 + sigma_omega2 * (1 - F1);
@@ -1769,8 +1951,20 @@ extern "C" int ad_assemble_k_omega_sst_modified(dbl time_value, /* current time 
 
   ADType gamma = gamma1 * F1 + gamma2 * (1 - F1);
 
-  ADType P = mu_turb * Omega * Omega;
-  ADType Plim = std::min(P, 10 * beta_star * rho * omega * k);
+  // production limited in both the k and omega equations (SST-2003)
+  ADType P = mu_turb * S * S;
+  ADType Plim;
+  if (sst_lag_switches()) {
+    bool omega_branch, production_limited;
+    sst_old_switches(&omega_branch, &production_limited);
+    if (production_limited) {
+      Plim = 10 * beta_star * rho * omega * k;
+    } else {
+      Plim = P;
+    }
+  } else {
+    Plim = std::min(P, 10 * beta_star * rho * omega * k);
+  }
 
   ADType d_area = fv->wt * ad_fv->detJ * fv->h3;
   std::vector<std::vector<ADType>> resid(2);
@@ -1796,7 +1990,8 @@ extern "C" int ad_assemble_k_omega_sst_modified(dbl time_value, /* current time 
     for (int i = 0; i < pd->Num_Dim; i++) {
       Z_k += rho * ad_fv->v[i] * ad_fv->grad_turb_k[i];
     }
-    ADType coeff = 12 * (mu + mu_turb * sigma_k) * (mu + mu_turb * sigma_k);
+    // kinematic diffusivity in the SUPG time scale
+    ADType coeff = 12 * (mu + mu_turb * sigma_k) * (mu + mu_turb * sigma_k) / (rho * rho);
 
     ADType diff_g_g = 0;
     for (int i = 0; i < pd->Num_Dim; i++) {
@@ -1818,7 +2013,7 @@ extern "C" int ad_assemble_k_omega_sst_modified(dbl time_value, /* current time 
     ADType r[DIM] = {0};
     ADType norm_grad_k = 0;
     for (int i = 0; i < pd->Num_Dim; i++) {
-      norm_grad_k = ad_fv->grad_turb_k[i] * ad_fv->grad_turb_k[i];
+      norm_grad_k += ad_fv->grad_turb_k[i] * ad_fv->grad_turb_k[i];
     }
     norm_grad_k = sqrt(norm_grad_k);
     for (int i = 0; i < pd->Num_Dim; i++) {
@@ -1885,7 +2080,7 @@ extern "C" int ad_assemble_k_omega_sst_modified(dbl time_value, /* current time 
 
       /* Assemble source terms */
       // Production - Destruction
-      ADType src = Plim - beta_star * rho * omega * fv_old->turb_k;
+      ADType src = Plim - beta_star * rho * omega * ad_fv->turb_k;
       src *= -wt_func * d_area;
       src *= pd->etm[pg->imtrx][eqn][(LOG2_SOURCE)];
 
@@ -1951,7 +2146,7 @@ extern "C" int ad_assemble_k_omega_sst_modified(dbl time_value, /* current time 
         Z_w += rho * ad_fv->v[i] * ad_fv->grad_turb_omega[i];
       }
 
-      coeff = 12 * (mu + mu_turb * sigma_omega) * (mu + mu_turb * sigma_omega);
+      coeff = 12 * (mu + mu_turb * sigma_omega) * (mu + mu_turb * sigma_omega) / (rho * rho);
 
       diff_g_g = 0;
       for (int i = 0; i < pd->Num_Dim; i++) {
@@ -1962,7 +2157,7 @@ extern "C" int ad_assemble_k_omega_sst_modified(dbl time_value, /* current time 
 
       ADType norm_grad_omega = 0;
       for (int i = 0; i < pd->Num_Dim; i++) {
-        norm_grad_omega = ad_fv->grad_turb_omega[i] * ad_fv->grad_turb_omega[i];
+        norm_grad_omega += ad_fv->grad_turb_omega[i] * ad_fv->grad_turb_omega[i];
       }
       norm_grad_omega = sqrt(norm_grad_omega);
       for (int i = 0; i < pd->Num_Dim; i++) {
@@ -1985,11 +2180,18 @@ extern "C" int ad_assemble_k_omega_sst_modified(dbl time_value, /* current time 
       // ADType vshock_w = ad_yzbeta(pd->Num_Dim, TURB_OMEGA, upd->turbulent_info->omega_inf, Z_w,
       // ad_fv->grad_turb_omega);
 
-      ADType grad_turb_w[DIM] = {fv_old->grad_turb_omega[0], fv_old->grad_turb_omega[1],
-                                 fv_old->grad_turb_omega[2]};
-      ADType vshock_w = 1 * ad_dcdd(pd->Num_Dim, TURB_OMEGA, grad_turb_w, gs_inner_dot);
-
-      vshock_w = std::min(tau_supg_w, vshock_w);
+      // Shock capturing from the previous time step, see sst_omega_shock_old.  A
+      // solution dependent coefficient (min(tau_supg_w, dcdd)) makes the residual
+      // non-differentiable and traps Newton in a limit cycle.
+      ADType vshock_w = 0.0;
+      dbl r_shock[DIM] = {0.0};
+      if (sst_lag_switches()) {
+        vshock_w = rho * sst_omega_shock_old(r_shock);
+      }
+      ADType r_dot_grad_w = 0.0;
+      for (int p = 0; p < pd->Num_Dim; p++) {
+        r_dot_grad_w += r_shock[p] * ad_fv->grad_turb_omega[p];
+      }
 
       // if (fv->wall_distance < 1) {
       //   // larger diffusion near wall
@@ -2025,8 +2227,25 @@ extern "C" int ad_assemble_k_omega_sst_modified(dbl time_value, /* current time 
         adv *= pd->etm[pg->imtrx][eqn][(LOG2_ADVECTION)];
 
         /* Assemble source terms */
-        ADType src = (gamma * rho / mu_turb) * Plim - beta * rho * omega * omega +
-                     2 * (1 - F1) * (rho * sigma_omega2 / omega) * grad_k_dot_grad_omega;
+        ADType src;
+        if (omega_log) {
+          /* omega equation divided by omega, for w = ln(omega):
+           * D(rho w)/Dt = gamma rho Plim / (mu_t omega) - beta rho omega
+           *   + div((mu + sigma_w mu_t) grad w) + (mu + sigma_w mu_t) grad w . grad w
+           *   + 2 (1 - F1) rho sigma_w2 / omega grad k . grad w */
+          ADType grad_w_dot_grad_w = 0.;
+          ADType grad_k_dot_grad_w = 0.;
+          for (int p = 0; p < pd->Num_Dim; p++) {
+            grad_w_dot_grad_w += ad_fv->grad_turb_omega[p] * ad_fv->grad_turb_omega[p];
+            grad_k_dot_grad_w += ad_fv->grad_turb_k[p] * ad_fv->grad_turb_omega[p];
+          }
+          src = gamma * rho * Plim / (mu_turb * omega) - beta * rho * omega +
+                (mu + mu_turb * sigma_omega) * grad_w_dot_grad_w +
+                2 * (1 - F1) * (rho * sigma_omega2 / omega) * grad_k_dot_grad_w;
+        } else {
+          src = gamma * rho * Plim / mu_turb - beta * rho * omega * omega +
+                2 * (1 - F1) * (rho * sigma_omega2 / omega) * grad_k_dot_grad_omega;
+        }
         // penalty for near wall
         // if (d < 0.4) {
         //   if (ad_fv->turb_omega > 2.422) {
@@ -2043,9 +2262,9 @@ extern "C" int ad_assemble_k_omega_sst_modified(dbl time_value, /* current time 
         /* Assemble diffusion terms */
         ADType diff = 0.0;
         for (int p = 0; p < VIM; p++) {
-          diff += bf[eqn]->grad_phi[i][p] * (mu + mu_turb * sigma_omega + vshock_w) *
-                  ad_fv->grad_turb_omega[p];
-          // + bf[eqn]->grad_phi[i][p] * vshock_w * gs_inner_dot[p];
+          diff += bf[eqn]->grad_phi[i][p] *
+                  ((mu + mu_turb * sigma_omega) * ad_fv->grad_turb_omega[p] +
+                   vshock_w * r_shock[p] * r_dot_grad_w);
         }
         diff *= d_area;
         diff *= pd->etm[pg->imtrx][eqn][(LOG2_DIFFUSION)];

@@ -370,27 +370,27 @@ double viscosity(struct Generalized_Newtonian *gn_local,
       if (pd->e[pg->imtrx][VELOCITY1] >= 0) {
         for (int i = 0; i < DIM; i++) {
           for (int j = 0; j < DIM; j++) {
-            W[i][j] = 0.5 * (fv_old->grad_v[i][j] - fv_old->grad_v[j][i]);
+            W[i][j] = 0.5 * (fv_old->grad_v[i][j] + fv_old->grad_v[j][i]);
           }
         }
       } else {
         for (int i = 0; i < DIM; i++) {
           for (int j = 0; j < DIM; j++) {
-            W[i][j] = 0.5 * (fv->grad_v[i][j] - fv->grad_v[j][i]);
+            W[i][j] = 0.5 * (fv->grad_v[i][j] + fv->grad_v[j][i]);
           }
         }
       }
-      dbl Omega = 0.0;
+      dbl S = 0.0;
       for (int i = 0; i < DIM; i++) {
         for (int j = 0; j < DIM; j++) {
-          Omega += W[i][j] * W[i][j];
+          S += W[i][j] * W[i][j];
         }
       }
-      Omega = sqrt(fmax(Omega, 1e-20));
+      S = sqrt(fmax(2.0 * S, 1e-20)); /* SST-2003 strain rate invariant sqrt(2 S:S) */
 
       dbl F1, F2;
       compute_sst_blending(&F1, &F2);
-      mu = sst_viscosity(Omega, F2);
+      mu = mp->viscosity + sst_viscosity(S, F2);
 #ifdef GOMA_ENABLE_SACADO
       // mu = ad_turb_k_omega_sst_viscosity(d_mu);
 #else

@@ -57,6 +57,7 @@
 #include "mm_fill_aux.h"
 #include "mm_fill_ls.h"
 #include "mm_fill_solid.h"
+#include "mm_fill_turbulent.h"
 #include "mm_fill_util.h"
 #include "mm_input.h"
 #include "mm_more_utils.h"
@@ -126,6 +127,54 @@ static int first_linear_solver_call = TRUE;
 #include "az_aztec.h"
 #endif
 #include "sl_petsc_complex.h"
+
+/*
+ * Newton update limiter for TURB_OMEGA of the k-omega SST model.
+ *
+ * Solving for omega, a full Newton step can drive omega negative.  The
+ * assembly then sees omega at its floor, which makes the eddy viscosity
+ * rho a1 k / max(a1 omega, Omega F2) blow up and Newton diverges.  The
+ * correction is limited per dof so a full step (damp = 1) reduces omega to no
+ * less than TURB_UPDATE_MIN_FRACTION of its current value; damping in [0, 1]
+ * applied afterwards keeps omega positive.
+ *
+ * Solving for ln(omega), the correction is limited to change omega by at most
+ * a factor 1 / TURB_UPDATE_MIN_FRACTION per iteration, which keeps Newton from
+ * overshooting to ln(omega) values far below the omega floor.
+ *
+ * TURB_K is not limited: the SST assembly clips k at zero in the production
+ * and eddy viscosity only, so small negative k next to walls is harmless.
+ * delta_x is modified in place so x and xdot stay consistent.
+ */
+#define TURB_UPDATE_MIN_FRACTION 0.1
+/* growth of the residual over its first Newton iteration value at which a turbulent step fails */
+#define TURB_DIVERGENCE_RATIO 1e4
+static int limit_turbulence_update(const double x[], double delta_x[], int num_unknowns) {
+  int limited = 0;
+  if (upd->ep[pg->imtrx][TURB_OMEGA] < 0) {
+    return 0;
+  }
+  double scale = var_damp[TURB_OMEGA] > 0 ? var_damp[TURB_OMEGA] : 1.0;
+  for (int i = 0; i < num_unknowns; i++) {
+    if (idv[pg->imtrx][i][0] != TURB_OMEGA) {
+      continue;
+    }
+    if (upd->turbulent_info->omega_log) {
+      double max_change = -log(TURB_UPDATE_MIN_FRACTION);
+      if (fabs(scale * delta_x[i]) > max_change) {
+        delta_x[i] = copysign(max_change, delta_x[i]) / scale;
+        limited++;
+      }
+    } else {
+      double x_min = TURB_UPDATE_MIN_FRACTION * fmax(x[i], 0.0);
+      if (x[i] - scale * delta_x[i] < x_min) {
+        delta_x[i] = (x[i] - x_min) / scale;
+        limited++;
+      }
+    }
+  }
+  return limited;
+}
 
 static int soln_sens                /* mm_sol_nonlinear.c                        */
     (double,                        /* lambda - parameter                        */
@@ -1094,6 +1143,9 @@ int solve_nonlinear_problem(struct GomaLinearSolverData *ams,
                              upd->turbulent_info->side_set_ids,
                              upd->turbulent_info->wall_distances);
     }
+    if (!already_setup || apply_displacements || upd->turbulent_info->wall_dy1 == NULL) {
+      sst_compute_wall_dy1(exo);
+    }
   }
 
   // 3D Automatic rotation setup
@@ -1487,6 +1539,16 @@ int solve_nonlinear_problem(struct GomaLinearSolverData *ams,
     }
     if (!isfinite(Norm[0][0]) || !isfinite(Norm[0][1]) || !isfinite(Norm[0][2])) {
       DPRINTF(stderr, "\nNaN found in residual norms\n");
+      return_value = -1;
+      goto free_and_clear;
+    }
+    /* A k-omega SST Newton iteration whose residual has grown by orders of magnitude
+     * does not recover, fail the step now so the time step is cut before the values
+     * overflow and the linear solver breaks down */
+    if (upd->ep[pg->imtrx][TURB_OMEGA] >= 0 && inewton > 0 && Initial_Norm > 0 &&
+        Norm[0][2] > TURB_DIVERGENCE_RATIO * Initial_Norm) {
+      DPRINTF(stderr, "\nNewton iteration diverging, residual grew by more than %g\n",
+              TURB_DIVERGENCE_RATIO);
       return_value = -1;
       goto free_and_clear;
     }
@@ -2543,6 +2605,7 @@ int solve_nonlinear_problem(struct GomaLinearSolverData *ams,
      *
      *******************************************************************/
     dbl damp_factor_mesh = damp_factor;
+    limit_turbulence_update(x, delta_x, NumUnknowns[pg->imtrx]);
     if (Newton_Line_Search_Type == NLS_BACKTRACK || Newton_Line_Search_Type == NLS_BACKTRACK_MESH) {
       err = perform_backtrack_line_search(
           ams, x, xdot, delta_x, x_old, x_older, xdot_old, x_update, &delta_t, &theta, resid_vector,

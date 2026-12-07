@@ -816,6 +816,7 @@ struct Action_Flags {
 
 typedef struct turbulent_information {
   double *wall_distances;
+  double *wall_dy1; /* per node: wall distance of the first node off the wall, for wall nodes */
   int *side_set_ids;
   int *node_set_ids;
   int num_side_sets;
@@ -823,6 +824,9 @@ typedef struct turbulent_information {
   int use_internal_wall_distance;
   double omega_inf;
   double k_inf;
+  double omega_floor;  /* minimum value of TURB_OMEGA used in assembly and post-step flooring */
+  int omega_wall_init; /* initialize TURB_OMEGA with max(omega, 6 nu / (beta1 d^2)) */
+  int omega_log;       /* TURB_OMEGA unknown is ln(omega) */
 } turbulent_information;
 
 typedef struct solver_information {

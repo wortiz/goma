@@ -30,8 +30,15 @@ int ad_calc_shearrate(ADType &gammadot,            /* strain rate invariant */
 
 ADType ad_sa_viscosity(struct Generalized_Newtonian *gn_local);
 ADType ad_only_turb_k_omega_viscosity(void);
+ADType sst_omega(void);
+ADType sst_k_positive(void);
+ADType sst_strain_rate(void);
+bool sst_lag_switches(void);
+void sst_old_switches(bool *omega_branch, bool *production_limited);
+dbl sst_omega_shock_old(dbl r[DIM]);
+void sst_grad_omega(ADType grad_omega[DIM]);
 void compute_sst_blending(ADType &F1, ADType &F2);
-ADType sst_viscosity(const ADType &Omega, const ADType &F2);
+ADType sst_viscosity(const ADType &S, const ADType &F2);
 extern "C" {
 #endif
 
@@ -85,7 +92,10 @@ int ad_assemble_k_omega_sst_modified(dbl time_value, /* current time */
 int ad_assemble_invariant(double tt,  /* parameter to vary time integration from
                                        * explicit (tt = 1) to implicit (tt = 0)    */
                           double dt); /*  time step size                          */
-void ad_omega_wall_func(double func[DIM], double d_func[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE]);
+void ad_omega_wall_func(double func[DIM],
+                        double d_func[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE],
+                        double dy1,
+                        int node);
 
 dbl visc_diss_heat_source_film_use_ad(HEAT_SOURCE_DEPENDENCE_STRUCT *d_h, dbl scale);
 #ifdef __cplusplus

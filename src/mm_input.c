@@ -3411,6 +3411,71 @@ void rd_turbulent_specs(FILE *ifp, char *input) {
   } else {
     upd->turbulent_info->omega_inf = 0.0;
   }
+
+  iread = look_for_optional(ifp, "Turbulence Omega Floor", input, '=');
+  if (iread == 1) {
+    if (fscanf(ifp, "%lf", &(upd->turbulent_info->omega_floor)) != 1) {
+      GOMA_EH(GOMA_ERROR, "Error reading Turbulence Omega Floor");
+    }
+    if (upd->turbulent_info->omega_floor <= 0.0) {
+      GOMA_EH(GOMA_ERROR, "Turbulence Omega Floor must be positive, found %g",
+              upd->turbulent_info->omega_floor);
+    }
+    snprintf(echo_string, MAX_CHAR_ECHO_INPUT, "%s = %g", "Turbulence Omega Floor",
+             upd->turbulent_info->omega_floor);
+    ECHO(echo_string, echo_file);
+  } else {
+    upd->turbulent_info->omega_floor = 1.0e-8;
+    snprintf(echo_string, MAX_CHAR_ECHO_INPUT, "%s = %g (default)", "Turbulence Omega Floor",
+             upd->turbulent_info->omega_floor);
+    ECHO(echo_string, echo_file);
+  }
+
+  upd->turbulent_info->omega_log = FALSE;
+  iread = look_for_optional(ifp, "Turbulence Omega Log Formulation", input, '=');
+  if (iread == 1) {
+    if (fscanf(ifp, "%s", input) != 1) {
+      GOMA_EH(GOMA_ERROR, "Error reading Turbulence Omega Log Formulation");
+    }
+    strip(input);
+    if (!strcasecmp(input, "yes") || !strcasecmp(input, "true")) {
+      upd->turbulent_info->omega_log = TRUE;
+    } else if (!strcasecmp(input, "no") || !strcasecmp(input, "false")) {
+      upd->turbulent_info->omega_log = FALSE;
+    } else {
+      GOMA_EH(GOMA_ERROR, "Turbulence Omega Log Formulation should be yes or no, found %s", input);
+    }
+    snprintf(echo_string, MAX_CHAR_ECHO_INPUT, "%s = %s", "Turbulence Omega Log Formulation",
+             input);
+    ECHO(echo_string, echo_file);
+  } else {
+    ECHO("(Turbulence Omega Log Formulation = no) (default)", echo_file);
+  }
+
+  upd->turbulent_info->omega_wall_init = FALSE;
+  iread = look_for_optional(ifp, "Turbulence Omega Wall Initialize", input, '=');
+  if (iread == 1) {
+    if (fscanf(ifp, "%s", input) != 1) {
+      GOMA_EH(GOMA_ERROR, "Error reading Turbulence Omega Wall Initialize");
+    }
+    strip(input);
+    if (!strcasecmp(input, "yes") || !strcasecmp(input, "true")) {
+      upd->turbulent_info->omega_wall_init = TRUE;
+    } else if (!strcasecmp(input, "no") || !strcasecmp(input, "false")) {
+      upd->turbulent_info->omega_wall_init = FALSE;
+    } else {
+      GOMA_EH(GOMA_ERROR, "Turbulence Omega Wall Initialize should be yes or no, found %s", input);
+    }
+    if (upd->turbulent_info->omega_wall_init && !upd->turbulent_info->use_internal_wall_distance) {
+      GOMA_EH(GOMA_ERROR,
+              "Turbulence Omega Wall Initialize requires Turbulence Calculate Wall Distance = yes");
+    }
+    snprintf(echo_string, MAX_CHAR_ECHO_INPUT, "%s = %s", "Turbulence Omega Wall Initialize",
+             input);
+    ECHO(echo_string, echo_file);
+  } else {
+    ECHO("(Turbulence Omega Wall Initialize = no) (default)", echo_file);
+  }
 }
 /*
  * rd_elem_quality_specs -- read input file for element quality specifications

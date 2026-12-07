@@ -24,7 +24,7 @@ GOMA_EXTERN dbl ad_sa_viscosity(struct Generalized_Newtonian *gn_local,
 
 #ifdef __cplusplus
 #include "ad/structs.h"
-ADType sst_viscosity(const ADType &Omega, const ADType &F2);
+ADType sst_viscosity(const ADType &S, const ADType &F2);
 ADType ad_sa_viscosity(struct Generalized_Newtonian *gn_local);
 ADType ad_numerical_viscosity(ADType s[DIM][DIM], /* total stress */
                               ADType gamma_cont[DIM][DIM],

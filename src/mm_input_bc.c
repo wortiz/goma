@@ -342,7 +342,6 @@ void rd_bc_specs(FILE *ifp, char *input) {
       overlap_bc = TRUE;
       FALLTHROUGH;
     case SA_WALL_FUNC_BC:
-    case OMEGA_WALL_FUNC_BC:
     case PSPG_BC:
     case KIN_ELECTRODEPOSITION_BC:   /*  RSL 5/27/02  */
     case VNORM_ELECTRODEPOSITION_BC: /*  RSL 5/30/02  */
@@ -548,6 +547,16 @@ void rd_bc_specs(FILE *ifp, char *input) {
             BC_Types[ibc].BC_Data_Float[2], BC_Types[ibc].BC_Data_Float[3]);
       }
 
+      break;
+
+    case OMEGA_WALL_FUNC_BC:
+      /* distance of the first node off the wall, <= 0 to take it from the mesh */
+      if (fscanf(ifp, "%lf", &BC_Types[ibc].BC_Data_Float[0]) != 1) {
+        GOMA_EH(GOMA_ERROR, "%s: Expected 1 flt (first node wall distance, <= 0 for automatic) for %s.",
+                yo, BC_Types[ibc].desc->name1);
+      }
+      BC_Types[ibc].max_DFlt = 1;
+      SPF(endofstring(echo_string), " %.4g", BC_Types[ibc].BC_Data_Float[0]);
       break;
 
       /*

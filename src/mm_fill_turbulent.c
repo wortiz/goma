@@ -12,6 +12,7 @@
 * See LICENSE file.                                                       *
 \************************************************************************/
 
+#include <float.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -27,10 +28,13 @@
 #include "mm_fill_turbulent.h"
 #include "mm_fill_util.h"
 #include "mm_mp.h"
+#include "mm_unknown_map.h"
 #include "mm_viscosity.h"
 #include "rf_fem.h"
 #include "rf_fem_const.h"
+#include "rf_node_const.h"
 #include "std.h"
+#include "util/distance_helpers.h"
 
 /*  _______________________________________________________________________  */
 
@@ -662,15 +666,24 @@ int assemble_spalart_allmaras(dbl time_value, /* current time */
   return (status);
 }
 
+/* omega from the old TURB_OMEGA unknown, which is ln(omega) for the log formulation */
+static dbl sst_omega_old(void) {
+  if (upd->turbulent_info->omega_log) {
+    return exp(fmin(fmax(fv_old->turb_omega, log(upd->turbulent_info->omega_floor)), 50.0));
+  }
+  return fmax(upd->turbulent_info->omega_floor, fv_old->turb_omega);
+}
+
 void compute_sst_blending(dbl *F1, dbl *F2) {
   dbl mu = mp->viscosity;
   dbl rho = density(NULL, tran->time_value);
 
+  dbl omega = sst_omega_old();
+  dbl grad_scale = upd->turbulent_info->omega_log ? omega : 1.0;
   dbl grad_k_dot_grad_omega = 0.;
   for (int i = 0; i < DIM; i++) {
-    grad_k_dot_grad_omega += fv_old->grad_turb_k[i] * fv_old->grad_turb_omega[i];
+    grad_k_dot_grad_omega += fv_old->grad_turb_k[i] * grad_scale * fv_old->grad_turb_omega[i];
   }
-  dbl omega = fmax(1e-20, fv_old->turb_omega);
   dbl k = fmax(1e-20, fv_old->turb_k);
   dbl sigma_omega2 = 0.856;
   dbl beta_star = 0.09;
@@ -688,12 +701,15 @@ void compute_sst_blending(dbl *F1, dbl *F2) {
   *F2 = tanh(arg2 * arg2);
 }
 
-dbl sst_viscosity(const dbl Omega_old, const dbl F2) {
-  dbl omega = fmax(1e-20, fv_old->turb_omega);
-  dbl k = fmax(1e-20, fv_old->turb_k);
+dbl sst_viscosity(const dbl S, const dbl F2) {
+  dbl omega = sst_omega_old();
+  /* smooth positive part of k, see sst_k_positive in ad/turbulence.cpp */
+  dbl delta = 1e-3 * mp->viscosity / density(NULL, tran->time_value) * omega;
+  dbl k = 0.5 * (fv_old->turb_k + sqrt(fv_old->turb_k * fv_old->turb_k + delta * delta));
   dbl rho = density(NULL, tran->time_value);
   dbl a1 = 0.31;
-  dbl mu_turb = mp->viscosity + rho * a1 * k / (fmax(a1 * omega, Omega_old * F2));
+  /* eddy viscosity only, callers add the molecular viscosity where needed */
+  dbl mu_turb = rho * a1 * k / (fmax(a1 * omega, S * F2));
   return mu_turb;
 }
 
@@ -715,18 +731,20 @@ int assemble_k_omega_sst_modified(dbl time_value, /* current time */
 
   dbl rho = density(NULL, time_value);
 
-  double W[DIM][DIM];
+  /* calc_sa_S returns sqrt(0.5 X:X), so pass X = grad_v + grad_v^T = 2 S_ij to get the
+   * SST-2003 strain rate invariant S = sqrt(2 S_ij S_ij) */
+  double two_S[DIM][DIM];
   for (int i = 0; i < DIM; i++) {
     for (int j = 0; j < DIM; j++) {
-      W[i][j] = 0.5 * (fv->grad_v[i][j] - fv->grad_v[j][i]);
+      two_S[i][j] = (fv->grad_v[i][j] + fv->grad_v[j][i]);
     }
   }
 
-  dbl d_Omega_dv[DIM][MDE];
-  dbl d_Omega_dm[DIM][MDE];
+  dbl d_S_dv[DIM][MDE];
+  dbl d_S_dm[DIM][MDE];
 
-  double Omega = 0.0;
-  calc_sa_S(&Omega, W, d_Omega_dv, d_Omega_dm);
+  double S = 0.0;
+  calc_sa_S(&S, two_S, d_S_dv, d_S_dm);
 
   dbl mu = mp->viscosity;
 
@@ -735,7 +753,7 @@ int assemble_k_omega_sst_modified(dbl time_value, /* current time */
     grad_k_dot_grad_omega += fv_old->grad_turb_k[i] * fv_old->grad_turb_omega[i];
   }
 
-  dbl omega = fmax(1e-20, fv_old->turb_omega);
+  dbl omega = fmax(upd->turbulent_info->omega_floor, fv_old->turb_omega);
   dbl sigma_omega1 = 0.5;
   dbl sigma_omega2 = 0.856;
   dbl sigma_k1 = 0.85;
@@ -751,22 +769,18 @@ int assemble_k_omega_sst_modified(dbl time_value, /* current time */
   dbl F1, F2;
   compute_sst_blending(&F1, &F2);
 
-  dbl mu_turb = sst_viscosity(Omega, F2);
+  dbl mu_turb = sst_viscosity(S, F2);
 
   dbl sigma_k = sigma_k1 * F1 + sigma_k2 * (1 - F1);
   dbl sigma_omega = sigma_omega1 * F1 + sigma_omega2 * (1 - F1);
   dbl beta = beta1 * F1 + beta2 * (1 - F1);
 
   dbl gamma = gamma1 * F1 + gamma2 * (1 - F1);
-  dbl omega_old = fmax(1e-20, fv_old->turb_omega);
+  dbl omega_old = fmax(upd->turbulent_info->omega_floor, fv_old->turb_omega);
   dbl k_old = fmax(1e-20, fv_old->turb_k);
 
-  dbl d = fv->wall_distance;
-  dbl exp_diff = 1 * 1e-4 * exp(-3000 * d);
-
-  dbl P = mu_turb * Omega * Omega;
+  dbl P = mu_turb * S * S;
   dbl Plim_k = fmin(P, 10 * beta_star * rho * fv->turb_omega * k_old);
-  dbl Plim_omega = P;
 
   SUPG_terms supg_terms;
   supg_tau_shakib(&supg_terms, pd->Num_Dim, dt, mu + sigma_omega * mu_turb, TURB_OMEGA);
@@ -981,7 +995,7 @@ int assemble_k_omega_sst_modified(dbl time_value, /* current time */
       adv *= pd->etm[pg->imtrx][eqn][(LOG2_ADVECTION)];
 
       /* Assemble source terms */
-      dbl src = (gamma * rho / mu_turb) * Plim_omega - beta * rho * omega * fv->turb_omega +
+      dbl src = gamma * rho * S * S - beta * rho * omega * fv->turb_omega +
                 2 * (1 - F1) * (rho * sigma_omega2 / omega_old) * grad_k_dot_grad_omega;
       // penalty for near wall
       // if (d < 0.4) {
@@ -999,7 +1013,7 @@ int assemble_k_omega_sst_modified(dbl time_value, /* current time */
       /* Assemble diffusion terms */
       dbl diff = 0.0;
       for (int p = 0; p < VIM; p++) {
-        diff += bf[eqn]->grad_phi[i][p] * (mu + mu_turb * sigma_omega + vshock_w + exp_diff) *
+        diff += bf[eqn]->grad_phi[i][p] * (mu + mu_turb * sigma_omega + vshock_w) *
                 fv->grad_turb_omega[p];
         // + bf[eqn]->grad_phi[i][p] * vshock_w * gs_inner_dot[p];
       }
@@ -1058,7 +1072,7 @@ int assemble_k_omega_sst_modified(dbl time_value, /* current time */
         /* Assemble diffusion terms */
         dbl diff = 0.0;
         for (int p = 0; p < VIM; p++) {
-          diff += bf[eqn]->grad_phi[i][p] * (mu + mu_turb * sigma_omega + vshock_w + exp_diff) *
+          diff += bf[eqn]->grad_phi[i][p] * (mu + mu_turb * sigma_omega + vshock_w) *
                   bf[eqn]->grad_phi[j][p];
           // + bf[eqn]->grad_phi[i][p] * vshock_w * gs_inner_dot[p];
         }
@@ -1115,8 +1129,8 @@ int assemble_k_omega_sst_modified(dbl time_value, /* current time */
         adv *= pd->etm[pg->imtrx][eqn][(LOG2_ADVECTION)];
 
         /* Assemble source terms */
-        // Production - Destruction
-        dbl src = -beta * rho * omega * bf[var]->phi[j];
+        // Production - Destruction, d/dk of -beta_star * rho * omega * k
+        dbl src = -beta_star * rho * fv->turb_omega * bf[var]->phi[j];
         src *= -wt_func * d_area;
         src *= pd->etm[pg->imtrx][eqn][(LOG2_SOURCE)];
 
@@ -1135,4 +1149,119 @@ int assemble_k_omega_sst_modified(dbl time_value, /* current time */
     }
   } /* End of if assemble Jacobian */
   return (status);
+}
+
+/*
+ * Raise the initial TURB_OMEGA to the near wall asymptote of the k-omega
+ * model, omega = 6 nu / (beta1 d^2) (Wilcox), where d is the nodal wall
+ * distance.  Starting from a uniform omega next to the large wall value of
+ * OMEGA_WALL_FUNC makes the Galerkin solution undershoot to negative omega in
+ * the first Newton iterations; this gives a compatible initial profile.
+ *
+ * With the log formulation the initial ln(omega) is raised to ln(6 nu / (beta1 d^2)).
+ * Uses the CONSTANT viscosity and density of each material.  Wall nodes
+ * (d = 0) are left to the wall boundary condition.
+ */
+/* First off-wall node distance for every wall node, used by OMEGA_WALL_FUNC
+ * when no wall spacing is given.
+ *
+ * Wall nodes have zero wall distance.  For each wall node the result is the
+ * smallest positive wall distance of the nodes of the elements containing it,
+ * which is the first node off the wall (the mid-side node for quadratic
+ * elements).  At a corner joining walls of different spacing the smaller
+ * spacing, and so the larger wall omega, is used.  Nodes off the wall get 0.
+ * Requires the wall distances from "Turbulence Calculate Wall Distance". */
+void sst_compute_wall_dy1(Exo_DB *exo) {
+  const double *d = upd->turbulent_info->wall_distances;
+  if (d == NULL) {
+    return;
+  }
+  if (upd->turbulent_info->wall_dy1 == NULL) {
+    upd->turbulent_info->wall_dy1 = (double *)malloc(sizeof(double) * exo->num_nodes);
+  }
+  double *dy1 = upd->turbulent_info->wall_dy1;
+
+  /* wall distances of wall nodes are zero up to round off of the distance search */
+  double d_max = 0.0;
+  for (int i = 0; i < exo->num_nodes; i++) {
+    d_max = fmax(d_max, d[i]);
+    dy1[i] = 0.0;
+  }
+  const double d_wall = 1e-12 * d_max;
+
+  /* only nodes carrying TURB_OMEGA count: with Q1 omega on QUAD9 elements the
+   * mid-side nodes are not in the omega discretization, and the first omega node
+   * off the wall is the next corner */
+  const int imtrx = upd->matrix_index[TURB_OMEGA];
+  for (int e = 0; e < exo->num_elems; e++) {
+    int start = exo->elem_node_pntr[e];
+    int end = exo->elem_node_pntr[e + 1];
+    double d_first = DBL_MAX;
+    for (int n = start; n < end; n++) {
+      int node = exo->elem_node_list[n];
+      if (imtrx >= 0 && get_nv_ndofs(Nodes[node]->Nodal_Vars_Info[imtrx], TURB_OMEGA) == 0) {
+        continue;
+      }
+      double dn = d[node];
+      if (dn > d_wall && dn < d_first) {
+        d_first = dn;
+      }
+    }
+    if (d_first == DBL_MAX) {
+      continue;
+    }
+    for (int n = start; n < end; n++) {
+      int node = exo->elem_node_list[n];
+      if (d[node] <= d_wall && (dy1[node] == 0.0 || d_first < dy1[node])) {
+        dy1[node] = d_first;
+      }
+    }
+  }
+}
+
+void sst_omega_wall_initialize(Exo_DB *exo, Dpi *dpi, double x[], int imtrx) {
+  if (!upd->turbulent_info->omega_wall_init || upd->ep[imtrx][TURB_OMEGA] < 0) {
+    return;
+  }
+
+  if (upd->turbulent_info->wall_distances == NULL) {
+    upd->turbulent_info->wall_distances = (double *)malloc(sizeof(double) * exo->num_nodes);
+  }
+  goma_error err = find_current_distances(
+      exo, dpi, x, false, upd->turbulent_info->num_node_sets, upd->turbulent_info->node_set_ids,
+      upd->turbulent_info->num_side_sets, upd->turbulent_info->side_set_ids,
+      upd->turbulent_info->wall_distances);
+  GOMA_EH(err, "find_current_distances");
+
+  const dbl beta1 = 0.075;
+  int changed = 0;
+  for (int i = 0; i < exo->num_nodes; i++) {
+    dbl d = upd->turbulent_info->wall_distances[i];
+    if (d <= 0.0) {
+      continue;
+    }
+    for (int mn = 0; mn < upd->Num_Mat; mn++) {
+      if (!pd_glob[mn]->v[imtrx][TURB_OMEGA]) {
+        continue;
+      }
+      int j = Index_Solution(i, TURB_OMEGA, 0, 0, mn, imtrx);
+      if (j == -1) {
+        continue;
+      }
+      dbl nu = mp_glob[mn]->viscosity / mp_glob[mn]->density;
+      dbl omega_wall = 6.0 * nu / (beta1 * d * d);
+      if (upd->turbulent_info->omega_log) {
+        omega_wall = log(omega_wall);
+      }
+      if (x[j] < omega_wall) {
+        x[j] = omega_wall;
+        changed++;
+      }
+    }
+  }
+  int global_changed = changed;
+#ifdef PARALLEL
+  MPI_Allreduce(&changed, &global_changed, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+#endif
+  P0PRINTF("Turbulence Omega Wall Initialize: raised TURB_OMEGA at %d nodes\n", global_changed);
 }

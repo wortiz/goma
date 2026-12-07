@@ -708,7 +708,7 @@ int ad_calc_pspg(ADType pspg[DIM],
   int pspg_global;
   int pspg_local;
 
-  dbl *v = fv->v; /* Velocity field. */
+  ADType *v = ad_fv->v; /* Velocity field. */
   ADType *grad_P = ad_fv->grad_P;
 
   /*

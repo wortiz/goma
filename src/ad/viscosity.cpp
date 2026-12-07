@@ -29,12 +29,26 @@
 #include "rf_fem_const.h"
 #include "std.h"
 
-ADType sst_viscosity(const ADType &Omega, const ADType &F2) {
-  ADType omega = std::max(1e-20, ad_fv->turb_omega);
-  ADType k = std::max(1e-20, ad_fv->turb_k);
+ADType sst_viscosity(const ADType &S, const ADType &F2) {
+  ADType omega = sst_omega();
+  ADType k = sst_k_positive();
   dbl rho = density(NULL, tran->time_value);
   dbl a1 = 0.31;
-  ADType mu_turb = mp->viscosity + rho * a1 * k / (std::max(a1 * omega, Omega * F2));
+  // eddy viscosity only, callers add the molecular viscosity where needed
+  ADType denominator;
+  if (sst_lag_switches()) {
+    // branch of the limiter from the previous time step, see sst_old_switches
+    bool omega_branch, production_limited;
+    sst_old_switches(&omega_branch, &production_limited);
+    if (omega_branch) {
+      denominator = a1 * omega;
+    } else {
+      denominator = S * F2;
+    }
+  } else {
+    denominator = std::max(a1 * omega, S * F2);
+  }
+  ADType mu_turb = rho * a1 * k / denominator;
   return mu_turb;
 }
 
@@ -292,23 +306,9 @@ ADType ad_viscosity(struct Generalized_Newtonian *gn_local, ADType gamma_dot[DIM
     mp_old->viscosity = mu.val();
     /*Sensitivities were already set to zero */
   } else if (gn_local->ConstitutiveEquation == TURBULENT_K_OMEGA) {
-    ADType W[DIM][DIM];
-    for (int i = 0; i < DIM; i++) {
-      for (int j = 0; j < DIM; j++) {
-        W[i][j] = 0.5 * (ad_fv->grad_v[i][j] - ad_fv->grad_v[j][i]);
-      }
-    }
-
-    ADType Omega = 0.0;
-    for (int i = 0; i < DIM; i++) {
-      for (int j = 0; j < DIM; j++) {
-        Omega += W[i][j] * W[i][j];
-      }
-    }
-    Omega = sqrt(std::max(Omega, 1e-20));
     ADType F1, F2;
     compute_sst_blending(F1, F2);
-    mu = sst_viscosity(Omega, F2);
+    mu = mp->viscosity + sst_viscosity(sst_strain_rate(), F2);
     // mu = ad_only_turb_k_omega_viscosity();
   } else if (gn_local->ConstitutiveEquation == TURBULENT_SA ||
              gn_local->ConstitutiveEquation == TURBULENT_SA_DYNAMIC) {

@@ -428,6 +428,55 @@ TURBULENT_SA
 TURBULENT_SA_DYNAMIC
     Same as TURBULENT_SA but multiplies kinematic viscosity by density in
     the momentum equation to get a dynamic viscosity.
+
+TURBULENT_K_OMEGA
+    Menter k-omega SST turbulence model in its 2003 form (SST-2003m in the
+    NASA Turbulence Modeling Resource naming), solved with the ``turb_k`` and
+    ``turb_omega`` equations (``TURB_K`` and ``TURB_OMEGA`` variables). The
+    viscosity term is the molecular dynamic viscosity; the eddy viscosity
+    :math:`\mu_t = \rho a_1 k / \max(a_1 \omega, S F_2)`, with the strain
+    rate invariant :math:`S = \sqrt{2 S_{ij} S_{ij}}`, is added to it.
+    Production :math:`P = \mu_t S^2` is limited to
+    :math:`\tilde{P} = \min(P, 10 \beta^* \rho \omega k)` in both
+    equations; the :math:`\omega` production is
+    :math:`\gamma \rho \tilde{P} / \mu_t`, with
+    :math:`\gamma_1 = 5/9`, :math:`\gamma_2 = 0.44` and a cross-diffusion
+    floor of :math:`10^{-10}`.
+
+    Requires ``Use AutoDiff Assembly = yes`` for a full Newton Jacobian and a
+    wall distance, see the turbulence documentation. Use
+    ``BC = TURB_K NS <id> 0`` and ``OMEGA_WALL_FUNC`` on walls.
+    ``Turbulence Omega Log Formulation = yes`` is recommended for robustness.
+
+    The turbulent kinetic energy is kept positive only in the production
+    term and the eddy viscosity, with the smooth positive part
+    :math:`k^+ = (k + \sqrt{k^2 + \delta^2})/2`,
+    :math:`\delta = 10^{-3} \nu \omega`; the destruction term uses the
+    unclipped :math:`k`, which drives a negative :math:`k` back to zero.
+
+    For transient problems the blending functions :math:`F_1` and
+    :math:`F_2`, and the branches of the eddy viscosity limiter
+    :math:`\max(a_1 \omega, S F_2)` and of the production limiter, are
+    taken from the previous time step, and the chosen branch is evaluated
+    with the current solution. This keeps the residual differentiable within
+    a time step, so Newton's method converges quadratically, and does not
+    change a steady state solution. Steady problems, and the first time
+    step from a generated initial guess (``zero``, ``one``, ...), use the
+    current solution; a run started from a solution file
+    (``read_exoII_file``, ...) uses the previous time step from the start.
+
+    For transient problems the :math:`\omega` equation also has a shock
+    capturing diffusivity
+    :math:`\nu_{sc} = \tfrac{1}{2} h |\mathbf{v}| \min(1, h |\nabla \ln \omega|)`,
+    with :math:`h` the element length along :math:`\nabla \ln \omega`,
+    acting only along the direction :math:`\mathbf{r}` of
+    :math:`\nabla \ln \omega`, as
+    :math:`\nabla \cdot (\nu_{sc} \mathbf{r} \mathbf{r} \cdot \nabla \ln \omega)`.
+    :math:`\nu_{sc}` and :math:`\mathbf{r}` are evaluated from the previous
+    time step. It damps the node to node
+    oscillations of :math:`\omega` in under-resolved shear layers, such as
+    the one leaving a separation corner, and vanishes as :math:`\omega`
+    becomes resolved.
     
 FLUIDITY
     This is a Fluidity model describing Laponite suspensions.
