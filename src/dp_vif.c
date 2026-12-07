@@ -1057,6 +1057,9 @@ void noahs_ark(void) {
   ddd_add_member(n, &cfd_dem->eps_min, 1, MPI_DOUBLE);
   ddd_add_member(n, &cfd_dem->depth_2d, 1, MPI_DOUBLE);
   ddd_add_member(n, cfd_dem->drag_field_names, DIM * CFD_DEM_NAME_LEN, MPI_CHAR);
+  ddd_add_member(n, &cfd_dem->num_wall_ss, 1, MPI_INT);
+  ddd_add_member(n, cfd_dem->wall_ss_ids, CFD_DEM_MAX_WALL_SS, MPI_INT);
+  ddd_add_member(n, cfd_dem->wall_args, CFD_DEM_WALL_ARG_LEN, MPI_CHAR);
 
   for (i = 0; i < upd->Num_Mat; i++) {
     int imtrx;

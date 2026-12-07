@@ -53,6 +53,8 @@ static struct Cfd_Dem_Specs cfd_dem_storage = {
     .depth_2d = -1.0,
     .drag_field_names = {"DEM_FX", "DEM_FY", "DEM_FZ"},
     .drag_field_index = {-1, -1, -1},
+    .num_wall_ss = 0,
+    .wall_args = "",
 };
 struct Cfd_Dem_Specs *cfd_dem = &cfd_dem_storage;
 
@@ -60,6 +62,7 @@ struct Cfd_Dem_Specs *cfd_dem = &cfd_dem_storage;
 
 #include <mpi.h>
 
+#include "cfd_dem_lammps_surf.h"
 #include "cfd_dem_util.h"
 #include "density.h"
 #include "dp_comm.h"
@@ -113,6 +116,23 @@ typedef struct {
   int grid_n[3];
   int *bin_ptr, *bin_elem;
 
+  /* current node coordinates: Coor + mesh displacement (ALE), refreshed every step */
+  int ale;           /* mesh displacement unknowns are present            */
+  double *xc[DIM];   /* [num_nodes]                                       */
+
+  /* DEM walls built from side sets ("DEM Wall Side Sets") */
+  int walls_on;
+  int nw;              /* wall nodes, global, sorted by global node id    */
+  int *wall_gid;       /* [nw] global node id                             */
+  int *wall_owner_loc; /* [nw] local node if owned on this rank, else -1  */
+  int nseg;            /* wall segments (2D mesh)                         */
+  int *seg;            /* [2*nseg] wall node indices                      */
+  double *wall_x;      /* [3*nw] wall node positions at the last update   */
+  double *wall_v;      /* [3*nw] fluid velocity at the wall nodes         */
+  int npt_per_node;    /* LAMMPS points per wall node (2 for a z slab)    */
+  int *wall_pt;        /* [npt_per_node*nw] LAMMPS point index            */
+  double zlo, zhi;     /* slab extent for 2D mesh + 3D LAMMPS             */
+
   /* nodal arrays (local nodes) */
   int num_nodes;
   int *is_vertex;      /* 1 for element vertices                        */
@@ -162,7 +182,22 @@ static void elem_vertex_coords(int ielem, double coords[][3]) {
   for (int i = 0; i < nv; i++) {
     const int node = S.exo->node_list[base + i];
     for (int k = 0; k < 3; k++)
-      coords[i][k] = (k < S.dim) ? Coor[k][node] : 0.0;
+      coords[i][k] = (k < S.dim) ? S.xc[k][node] : 0.0;
+  }
+}
+
+/* Current coordinates of every local node; x must have up-to-date external values. */
+static void update_node_coords(const double *x) {
+  for (int k = 0; k < S.dim; k++) {
+    for (int i = 0; i < S.num_nodes; i++) {
+      double c = Coor[k][i];
+      if (S.ale) {
+        const int j = Index_Solution(i, MESH_DISPLACEMENT1 + k, 0, 0, -1, pg->imtrx);
+        if (j >= 0)
+          c += x[j];
+      }
+      S.xc[k][i] = c;
+    }
   }
 }
 
@@ -170,6 +205,7 @@ static void elem_vertex_coords(int ielem, double coords[][3]) {
 /* mesh setup                                                                */
 /* ------------------------------------------------------------------------- */
 
+/* Element topology and nodal storage; geometry is filled by update_mesh_geometry(). */
 static void setup_mesh(void) {
   Exo_DB *exo = S.exo;
   const int ne = exo->num_elems;
@@ -185,10 +221,11 @@ static void setup_mesh(void) {
   S.node_vol = calloc(S.num_nodes, sizeof(double));
   S.node_eps = calloc(S.num_nodes, sizeof(double));
   S.node_eps_old = calloc(S.num_nodes, sizeof(double));
-  for (k = 0; k < DIM; k++)
+  for (k = 0; k < DIM; k++) {
     S.node_f[k] = calloc(S.num_nodes, sizeof(double));
+    S.xc[k] = calloc(S.num_nodes, sizeof(double));
+  }
 
-  /* shapes, vertices, bounding boxes, lumped vertex volumes */
   int n_hi = 0;
   for (e = 0; e < ne; e++) {
     S.shape[e] = elem_shape(e);
@@ -199,7 +236,36 @@ static void setup_mesh(void) {
     }
     const int nn = elem_info(NNODES, Elem_Type(exo, e));
     n_hi += nn - S.nverts[e];
+    const int base = exo->elem_ptr[e];
+    for (i = 0; i < S.nverts[e]; i++)
+      S.is_vertex[exo->node_list[base + i]] = 1;
+  }
 
+  S.hi_node = calloc(n_hi > 0 ? n_hi : 1, sizeof(int));
+  S.hi_wt = calloc((n_hi > 0 ? n_hi : 1) * CFD_DEM_MAX_VERTS, sizeof(double));
+  int pos = 0;
+  for (e = 0; e < ne; e++) {
+    S.hi_ptr[e] = pos;
+    const int nn = elem_info(NNODES, Elem_Type(exo, e));
+    const int base = exo->elem_ptr[e];
+    for (i = S.nverts[e]; i < nn; i++)
+      S.hi_node[pos++] = exo->node_list[base + i];
+  }
+  S.hi_ptr[ne] = pos;
+}
+
+/*
+ * Geometry on the current (possibly moving) mesh: bounding boxes, lumped vertex volumes,
+ * higher-order node weights and the point location bins. Called at init and before every
+ * DEM interval, after update_node_coords().
+ */
+static void update_mesh_geometry(void) {
+  Exo_DB *exo = S.exo;
+  const int ne = S.num_elems;
+  int e, i, k;
+
+  memset(S.node_vol, 0, S.num_nodes * sizeof(double));
+  for (e = 0; e < ne; e++) {
     double coords[CFD_DEM_MAX_VERTS][3], vol[CFD_DEM_MAX_VERTS];
     elem_vertex_coords(e, coords);
     for (k = 0; k < 3; k++) {
@@ -213,43 +279,33 @@ static void setup_mesh(void) {
       }
     cfd_dem_vertex_volumes(S.shape[e], coords, vol);
     const int base = exo->elem_ptr[e];
-    for (i = 0; i < S.nverts[e]; i++) {
-      const int node = exo->node_list[base + i];
-      S.is_vertex[node] = 1;
-      S.node_vol[node] += vol[i] * S.depth;
-    }
+    for (i = 0; i < S.nverts[e]; i++)
+      S.node_vol[exo->node_list[base + i]] += vol[i] * S.depth;
   }
 
-  /* interpolation weights of higher-order nodes from the vertices (fixed mesh) */
-  S.hi_node = calloc(n_hi > 0 ? n_hi : 1, sizeof(int));
-  S.hi_wt = calloc((n_hi > 0 ? n_hi : 1) * CFD_DEM_MAX_VERTS, sizeof(double));
-  int pos = 0;
+  /* interpolation weights of higher-order nodes from the vertices */
   for (e = 0; e < ne; e++) {
-    S.hi_ptr[e] = pos;
-    const int nn = elem_info(NNODES, Elem_Type(exo, e));
-    const int base = exo->elem_ptr[e];
     double coords[CFD_DEM_MAX_VERTS][3];
     elem_vertex_coords(e, coords);
-    for (i = S.nverts[e]; i < nn; i++) {
-      const int node = exo->node_list[base + i];
+    for (int j = S.hi_ptr[e]; j < S.hi_ptr[e + 1]; j++) {
+      const int node = S.hi_node[j];
       double xn[3] = {0, 0, 0}, xi[3], N[CFD_DEM_MAX_VERTS];
       for (k = 0; k < S.dim; k++)
-        xn[k] = Coor[k][node];
+        xn[k] = S.xc[k][node];
       cfd_dem_shape_center(S.shape[e], xi);
       if (cfd_dem_invert_map(S.shape[e], coords, xn, xi) != 0) {
         GOMA_EH(GOMA_ERROR, "CFD-DEM: could not invert vertex map for node %d of element %d",
                 node, e);
       }
       cfd_dem_vertex_shape(S.shape[e], xi, N, NULL);
-      S.hi_node[pos] = node;
       for (int v = 0; v < CFD_DEM_MAX_VERTS; v++)
-        S.hi_wt[pos * CFD_DEM_MAX_VERTS + v] = (v < S.nverts[e]) ? N[v] : 0.0;
-      pos++;
+        S.hi_wt[j * CFD_DEM_MAX_VERTS + v] = (v < S.nverts[e]) ? N[v] : 0.0;
     }
   }
-  S.hi_ptr[ne] = pos;
 
   /* bin grid: about one element per bin */
+  free(S.bin_ptr);
+  free(S.bin_elem);
   double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
   for (e = 0; e < ne; e++)
     for (k = 0; k < 3; k++) {
@@ -372,6 +428,8 @@ static double particle_volume(int p) {
   return (S.lmp_dim == 3) ? (4.0 / 3.0) * M_PI * r * r * r : M_PI * r * r;
 }
 
+static void locate_particles(void);
+
 /* Gather all particles everywhere, locate them, and decide owners. */
 static void gather_particles(void) {
   const double natoms = lammps_get_natoms(S.lmp);
@@ -401,6 +459,11 @@ static void gather_particles(void) {
   for (int p = 0; p < S.np; p++)
     S.id_to_index[S.pid[p]] = p;
 
+  locate_particles();
+}
+
+/* Locate every particle in the current mesh and decide its owner. */
+static void locate_particles(void) {
   for (int p = 0; p < S.np; p++) {
     double xp[3] = {S.px[3 * p], S.px[3 * p + 1], S.dim == 3 ? S.px[3 * p + 2] : 0.0};
     S.pelem[p] = locate_point(xp, &S.pxi[3 * p]);
@@ -642,11 +705,309 @@ static void fix_external_callback(
 }
 
 /* ------------------------------------------------------------------------- */
+/* DEM walls from side sets                                                  */
+/* ------------------------------------------------------------------------- */
+
+static int cmp_int(const void *a, const void *b) {
+  const int ia = *(const int *)a, ib = *(const int *)b;
+  return (ia > ib) - (ia < ib);
+}
+
+static int wall_index(int gid) {
+  const int *hit = bsearch(&gid, S.wall_gid, S.nw, sizeof(int), cmp_int);
+  return hit ? (int)(hit - S.wall_gid) : -1;
+}
+
+/* Wall node positions (current mesh) and fluid velocities, summed from the owning ranks. */
+static void wall_node_state(const double *x, double *pos, double *vel) {
+  memset(pos, 0, 3 * S.nw * sizeof(double));
+  memset(vel, 0, 3 * S.nw * sizeof(double));
+  for (int w = 0; w < S.nw; w++) {
+    const int i = S.wall_owner_loc[w];
+    if (i < 0)
+      continue;
+    for (int k = 0; k < S.dim; k++) {
+      pos[3 * w + k] = S.xc[k][i];
+      const int j = Index_Solution(i, VELOCITY1 + k, 0, 0, -1, pg->imtrx);
+      if (j >= 0)
+        vel[3 * w + k] = x[j];
+    }
+  }
+  MPI_Allreduce(MPI_IN_PLACE, pos, 3 * S.nw, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+  MPI_Allreduce(MPI_IN_PLACE, vel, 3 * S.nw, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+}
+
+static void *wall_extract(const char *name) {
+  int dim = 0;
+  void *ptr = cfd_dem_lammps_fix_extract(S.lmp, CFD_DEM_WALL_FIX_ID, name, &dim);
+  if (ptr == NULL)
+    GOMA_EH(GOMA_ERROR,
+            "CFD-DEM: fix %s does not provide \"%s\"; LAMMPS needs fix surface/global with "
+            "the \"external\" move style",
+            CFD_DEM_WALL_FIX_ID, name);
+  return ptr;
+}
+
+static double wall_layer_z(int l) { return (S.npt_per_node == 2) ? (l ? S.zhi : S.zlo) : 0.0; }
+
+/*
+ * Build DEM walls from the "DEM Wall Side Sets": every side of a listed side set becomes one
+ * (linear side) or two (quadratic side, through the midside node) segments. For a 2D mesh with
+ * 3D LAMMPS each segment is extruded over the LAMMPS z extent as two triangles. The surfaces
+ * are written to a molecule file, read by a fix surface/global, and moved with
+ * "fix_modify move ... external": every DEM interval the points travel linearly from the mesh
+ * position at t^n to t^{n+1} and present the fluid velocity at the wall nodes as their contact
+ * velocity (the wall material velocity for no-slip walls, which need not equal the mesh
+ * velocity of nodes sliding along a wall).
+ */
+static void setup_walls(const double *x) {
+  if (cfd_dem->num_wall_ss <= 0)
+    return;
+  if (S.dim != 2)
+    GOMA_EH(GOMA_ERROR, "CFD-DEM: DEM Wall Side Sets is implemented for 2D meshes only");
+  Exo_DB *exo = S.exo;
+
+  for (int i = 0; i < cfd_dem->num_wall_ss; i++) {
+    int found = 0;
+    for (int j = 0; j < S.dpi->num_side_sets_global; j++)
+      if (S.dpi->ss_id_global[j] == cfd_dem->wall_ss_ids[i])
+        found = 1;
+    if (!found)
+      GOMA_EH(GOMA_ERROR, "CFD-DEM: DEM Wall Side Sets: side set %d is not in the mesh",
+              cfd_dem->wall_ss_ids[i]);
+  }
+
+  /* local segments (global node id pairs) from sides of owned elements */
+  int nloc = 0, cap = 64;
+  int *lseg = malloc(2 * cap * sizeof(int));
+  for (int iss = 0; iss < exo->num_side_sets; iss++) {
+    int listed = 0;
+    for (int i = 0; i < cfd_dem->num_wall_ss; i++)
+      if (exo->ss_id[iss] == cfd_dem->wall_ss_ids[i])
+        listed = 1;
+    if (!listed)
+      continue;
+    for (int j = 0; j < exo->ss_num_sides[iss]; j++) {
+      const int e = exo->ss_elem_list[exo->ss_elem_index[iss] + j];
+      if (S.dpi->elem_owner[e] != ProcID)
+        continue;
+      const int base = exo->elem_ptr[e];
+      const int nn = elem_info(NNODES, Elem_Type(exo, e));
+      int verts[2], nvs = 0, mid = -1;
+      for (int k = exo->ss_node_side_index[iss][j]; k < exo->ss_node_side_index[iss][j + 1];
+           k++) {
+        const int node = exo->ss_node_list[iss][k];
+        int q;
+        for (q = 0; q < nn; q++)
+          if (exo->node_list[base + q] == node)
+            break;
+        if (q < S.nverts[e]) {
+          if (nvs < 2)
+            verts[nvs] = node;
+          nvs++;
+        } else if (q < nn) {
+          mid = node;
+        }
+      }
+      if (nvs != 2)
+        GOMA_EH(GOMA_ERROR, "CFD-DEM: side %d of side set %d does not have two vertices", j,
+                exo->ss_id[iss]);
+      int chain[3] = {verts[0], mid, verts[1]};
+      const int nc = (mid >= 0) ? 3 : 2;
+      if (mid < 0)
+        chain[1] = verts[1];
+      for (int c = 0; c + 1 < nc; c++) {
+        if (nloc == cap) {
+          cap *= 2;
+          lseg = realloc(lseg, 2 * cap * sizeof(int));
+        }
+        lseg[2 * nloc] = S.dpi->node_index_global[chain[c]];
+        lseg[2 * nloc + 1] = S.dpi->node_index_global[chain[c + 1]];
+        nloc++;
+      }
+    }
+  }
+
+  /* all segments on every rank */
+  int *counts = malloc(Num_Proc * sizeof(int)), *displs = malloc(Num_Proc * sizeof(int));
+  int nint = 2 * nloc;
+  MPI_Allgather(&nint, 1, MPI_INT, counts, 1, MPI_INT, MPI_COMM_WORLD);
+  int total = 0;
+  for (int r = 0; r < Num_Proc; r++) {
+    displs[r] = total;
+    total += counts[r];
+  }
+  int *gseg = malloc(MAX(total, 1) * sizeof(int));
+  MPI_Allgatherv(lseg, nint, MPI_INT, gseg, counts, displs, MPI_INT, MPI_COMM_WORLD);
+  free(lseg);
+  free(counts);
+  free(displs);
+  S.nseg = total / 2;
+  if (S.nseg == 0)
+    GOMA_EH(GOMA_ERROR, "CFD-DEM: DEM Wall Side Sets contain no sides");
+
+  /* unique wall nodes, segments as wall node indices */
+  int *ids = malloc(total * sizeof(int));
+  memcpy(ids, gseg, total * sizeof(int));
+  qsort(ids, total, sizeof(int), cmp_int);
+  int nu = 0;
+  for (int i = 0; i < total; i++)
+    if (nu == 0 || ids[i] != ids[nu - 1])
+      ids[nu++] = ids[i];
+  S.nw = nu;
+  S.wall_gid = realloc(ids, nu * sizeof(int));
+  S.seg = malloc(total * sizeof(int));
+  for (int i = 0; i < total; i++)
+    S.seg[i] = wall_index(gseg[i]);
+  free(gseg);
+
+  S.wall_owner_loc = malloc(S.nw * sizeof(int));
+  for (int w = 0; w < S.nw; w++)
+    S.wall_owner_loc[w] = -1;
+  for (int i = 0; i < S.dpi->num_owned_nodes; i++) {
+    const int w = wall_index(S.dpi->node_index_global[i]);
+    if (w >= 0)
+      S.wall_owner_loc[w] = i;
+  }
+  {
+    int *have = calloc(S.nw, sizeof(int));
+    for (int w = 0; w < S.nw; w++)
+      have[w] = (S.wall_owner_loc[w] >= 0);
+    MPI_Allreduce(MPI_IN_PLACE, have, S.nw, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+    for (int w = 0; w < S.nw; w++)
+      if (have[w] != 1)
+        GOMA_EH(GOMA_ERROR, "CFD-DEM: wall node %d has %d owners", S.wall_gid[w] + 1, have[w]);
+    free(have);
+  }
+
+  S.wall_x = calloc(3 * S.nw, sizeof(double));
+  S.wall_v = calloc(3 * S.nw, sizeof(double));
+  wall_node_state(x, S.wall_x, S.wall_v);
+
+  /* LAMMPS geometry: lines (2D LAMMPS) or a z slab of triangles (3D LAMMPS) */
+  S.npt_per_node = (S.lmp_dim == 3) ? 2 : 1;
+  if (S.lmp_dim == 3) {
+    const double *boxlo = (const double *)lammps_extract_global(S.lmp, "boxlo");
+    const double *boxhi = (const double *)lammps_extract_global(S.lmp, "boxhi");
+    S.zlo = boxlo[2];
+    S.zhi = boxhi[2];
+    if (fabs((S.zhi - S.zlo) - S.depth) > 1.0e-10 * fmax(1.0, S.depth))
+      GOMA_WH(GOMA_ERROR,
+              "CFD-DEM: LAMMPS box z extent %g differs from DEM 2D Depth %g; walls span the box",
+              S.zhi - S.zlo, S.depth);
+  }
+
+  if (ProcID == 0) {
+    FILE *fp = fopen(CFD_DEM_WALL_FILE, "w");
+    if (fp == NULL)
+      GOMA_EH(GOMA_ERROR, "CFD-DEM: cannot write %s", CFD_DEM_WALL_FILE);
+    fprintf(fp, "LAMMPS molecule file: Goma DEM walls from side sets");
+    for (int i = 0; i < cfd_dem->num_wall_ss; i++)
+      fprintf(fp, " %d", cfd_dem->wall_ss_ids[i]);
+    fprintf(fp, " (written by goma, do not edit)\n\n");
+    if (S.lmp_dim == 3) {
+      fprintf(fp, "%d triangles\n\nTriangles\n\n", 2 * S.nseg);
+      for (int sgi = 0; sgi < S.nseg; sgi++) {
+        const double *a = &S.wall_x[3 * S.seg[2 * sgi]], *b = &S.wall_x[3 * S.seg[2 * sgi + 1]];
+        fprintf(fp, "%d 1 1 %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g\n", 2 * sgi + 1,
+                a[0], a[1], S.zlo, b[0], b[1], S.zlo, b[0], b[1], S.zhi);
+        fprintf(fp, "%d 1 1 %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g\n", 2 * sgi + 2,
+                a[0], a[1], S.zlo, b[0], b[1], S.zhi, a[0], a[1], S.zhi);
+      }
+    } else {
+      fprintf(fp, "%d lines\n\nLines\n\n", S.nseg);
+      for (int sgi = 0; sgi < S.nseg; sgi++) {
+        const double *a = &S.wall_x[3 * S.seg[2 * sgi]], *b = &S.wall_x[3 * S.seg[2 * sgi + 1]];
+        fprintf(fp, "%d 1 1 %.17g %.17g %.17g %.17g\n", sgi + 1, a[0], a[1], b[0], b[1]);
+      }
+    }
+    fclose(fp);
+  }
+  MPI_Barrier(MPI_COMM_WORLD);
+
+  char cmd[CFD_DEM_WALL_ARG_LEN + 256];
+  snprintf(cmd, sizeof(cmd), "molecule %s %s", CFD_DEM_WALL_MOL_ID, CFD_DEM_WALL_FILE);
+  lmp_cmd(cmd);
+  snprintf(cmd, sizeof(cmd), "fix %s all surface/global input mol %s %s", CFD_DEM_WALL_FIX_ID,
+           CFD_DEM_WALL_MOL_ID, cfd_dem->wall_args);
+  lmp_cmd(cmd);
+  snprintf(cmd, sizeof(cmd), "fix_modify %s move 1 external", CFD_DEM_WALL_FIX_ID);
+  lmp_cmd(cmd);
+
+  /* LAMMPS point index of each wall node (points are unique by exact coordinates) */
+  const int npoints = *(int *)wall_extract("npoints");
+  const double *pts = (const double *)wall_extract("points");
+  S.wall_pt = malloc(S.npt_per_node * S.nw * sizeof(int));
+  for (int w = 0; w < S.nw; w++)
+    for (int l = 0; l < S.npt_per_node; l++) {
+      const double xw[3] = {S.wall_x[3 * w], S.wall_x[3 * w + 1], wall_layer_z(l)};
+      int hit = -1;
+      for (int p = 0; p < npoints && hit < 0; p++)
+        if (pts[3 * p] == xw[0] && pts[3 * p + 1] == xw[1] && pts[3 * p + 2] == xw[2])
+          hit = p;
+      if (hit < 0)
+        GOMA_EH(GOMA_ERROR, "CFD-DEM: wall node %d not found among the LAMMPS surface points",
+                S.wall_gid[w] + 1);
+      S.wall_pt[S.npt_per_node * w + l] = hit;
+    }
+  if (npoints != S.npt_per_node * S.nw)
+    GOMA_EH(GOMA_ERROR, "CFD-DEM: LAMMPS has %d surface points for %d wall nodes", npoints,
+            S.nw);
+
+  S.walls_on = TRUE;
+  P0PRINTF("CFD-DEM: %d DEM wall segments (%d nodes) from %d side sets -> fix %s\n", S.nseg,
+           S.nw, cfd_dem->num_wall_ss, CFD_DEM_WALL_FIX_ID);
+}
+
+/* Move the walls from their last position (t0) to the current mesh (t1) over the next run. */
+static void set_wall_motion(const double *x, double t0, double t1) {
+  if (!S.walls_on)
+    return;
+  double *pos = malloc(3 * S.nw * sizeof(double));
+  double *vel = malloc(3 * S.nw * sizeof(double));
+  wall_node_state(x, pos, vel);
+  double **x0 = (double **)wall_extract("external/x0");
+  double **x1 = (double **)wall_extract("external/x1");
+  double **v = (double **)wall_extract("external/v");
+  double *tw = (double *)wall_extract("external/time");
+  for (int w = 0; w < S.nw; w++)
+    for (int l = 0; l < S.npt_per_node; l++) {
+      const int p = S.wall_pt[S.npt_per_node * w + l];
+      const double z = wall_layer_z(l);
+      for (int k = 0; k < 3; k++) {
+        x0[p][k] = (k < 2) ? S.wall_x[3 * w + k] : z;
+        x1[p][k] = (k < 2) ? pos[3 * w + k] : z;
+        v[p][k] = (k < 2) ? vel[3 * w + k] : 0.0;
+      }
+    }
+  tw[0] = t0;
+  tw[1] = t1;
+  memcpy(S.wall_x, pos, 3 * S.nw * sizeof(double));
+  memcpy(S.wall_v, vel, 3 * S.nw * sizeof(double));
+  free(pos);
+  free(vel);
+}
+
+/* After a run the LAMMPS wall points must sit on the mesh at t^{n+1}; returns max error. */
+static double wall_position_error(void) {
+  if (!S.walls_on)
+    return 0.0;
+  const double *pts = (const double *)wall_extract("points");
+  double err = 0.0;
+  for (int w = 0; w < S.nw; w++)
+    for (int l = 0; l < S.npt_per_node; l++) {
+      const int p = S.wall_pt[S.npt_per_node * w + l];
+      for (int k = 0; k < 2; k++)
+        err = fmax(err, fabs(pts[3 * p + k] - S.wall_x[3 * w + k]));
+    }
+  return err;
+}
+
+/* ------------------------------------------------------------------------- */
 /* public API                                                                */
 /* ------------------------------------------------------------------------- */
 
 int cfd_dem_init(Exo_DB *exo, Dpi *dpi, double *x, double time) {
-  (void)x;
   memset(&S, 0, sizeof(S));
   S.exo = exo;
   S.dpi = dpi;
@@ -714,7 +1075,11 @@ int cfd_dem_init(Exo_DB *exo, Dpi *dpi, double *x, double time) {
       efv->ext_fld_ndl_val[w] = calloc(exo->num_nodes, sizeof(double));
   }
 
+  S.ale = Num_Var_In_Type[pg->imtrx][MESH_DISPLACEMENT1] > 0;
   setup_mesh();
+  update_node_coords(x);
+  update_mesh_geometry();
+  setup_walls(x);
   gather_particles();
   compute_void_fraction();
   memcpy(S.node_eps_old, S.node_eps, S.num_nodes * sizeof(double));
@@ -774,8 +1139,18 @@ int cfd_dem_advance(double *x,
   if (dt <= 0.0)
     return 0;
 
+  /* 0. moving mesh: geometry at t^{n+1}, particles (still at t^n) located in it */
+  if (S.ale) {
+    update_node_coords(x);
+    update_mesh_geometry();
+    locate_particles();
+  }
+
   /* 1. drag coefficients and fluid velocity at the particles from the fluid at t^{n+1} */
   compute_coupling_coefficients(x, x_old, xdot, xdot_old, time_new);
+
+  /* walls follow the mesh from t^n to t^{n+1} during the run */
+  set_wall_motion(x, time_old, time_new);
   memset(S.drag_acc, 0, 3 * S.np * sizeof(double));
   S.run_start_step = (int64_t)(*(int64_t *)lammps_extract_global(S.lmp, "ntimestep"));
 
@@ -803,6 +1178,11 @@ int cfd_dem_advance(double *x,
             time_new);
   }
   P0PRINTF("CFD-DEM: LAMMPS advanced %d steps of %g to t=%g\n", nsub, dem_dt, atime);
+  if (S.walls_on) {
+    const double werr = wall_position_error();
+    if (werr > 1.0e-9 * fmax(1.0, S.grid_h[0]))
+      GOMA_WH(GOMA_ERROR, "CFD-DEM: DEM walls are %g off the mesh after the run", werr);
+  }
 
   /* time-averaged drag actually applied to each particle over the interval */
   if (S.np > 0)
@@ -853,8 +1233,16 @@ void cfd_dem_finalize(void) {
   free(S.node_vol);
   free(S.node_eps);
   free(S.node_eps_old);
-  for (int k = 0; k < DIM; k++)
+  for (int k = 0; k < DIM; k++) {
     free(S.node_f[k]);
+    free(S.xc[k]);
+  }
+  free(S.wall_gid);
+  free(S.wall_owner_loc);
+  free(S.seg);
+  free(S.wall_x);
+  free(S.wall_v);
+  free(S.wall_pt);
   free(S.pid);
   free(S.px);
   free(S.pv);

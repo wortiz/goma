@@ -113,8 +113,8 @@ static void check_supported_features(void) {
     GOMA_EH(GOMA_ERROR, "CFD-DEM: flux/data sensitivities are not supported");
   if (tran->ale_adapt)
     GOMA_EH(GOMA_ERROR, "CFD-DEM: mesh adaptation is not supported (fixed mesh is assumed)");
-  if (Num_Var_In_Type[pg->imtrx][MESH_DISPLACEMENT1])
-    GOMA_EH(GOMA_ERROR, "CFD-DEM: moving meshes are not supported (fixed mesh is assumed)");
+  if (Num_Var_In_Type[pg->imtrx][MESH_DISPLACEMENT1] && cr->MeshMotion != ARBITRARY)
+    GOMA_EH(GOMA_ERROR, "CFD-DEM: moving meshes require Mesh Motion = ARBITRARY (ALE)");
   if (Num_Var_In_Type[pg->imtrx][VOID_FRACTION] == 0)
     GOMA_EH(GOMA_ERROR, "CFD-DEM: needs the VOID_FRACTION unknown (EQ = void_fraction ...)");
 #ifdef LIBRARY_MODE

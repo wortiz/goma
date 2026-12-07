@@ -2648,7 +2648,14 @@ extern "C" int ad_assemble_continuity_vans(dbl time_value, /* current time */
 
       ADType mass = 0.0;
       if (transient_run) {
+        /* d eps/dt at a fixed point: void_fraction_dot follows the mesh, so subtract the
+         * mesh convection x_dot . grad(eps) (zero on a fixed mesh) */
         mass = ad_fv->void_fraction_dot;
+        if (pd->gv[MESH_DISPLACEMENT1]) {
+          for (int b = 0; b < pd->Num_Dim; b++) {
+            mass -= ad_fv->x_dot[b] * ad_fv->grad_void_fraction[b];
+          }
+        }
         mass *= phi_i * d_area;
       }
 

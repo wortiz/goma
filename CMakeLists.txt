@@ -589,6 +589,7 @@ set(GOMA_INCLUDES
     include/bc_special.h
     include/bc_surfacedomain.h
     include/cfd_dem_coupling.h
+    include/cfd_dem_lammps_surf.h
     include/decomp_interface.h
     include/density.h
     include/dp_comm.h
@@ -761,6 +762,7 @@ set(GOMA_SOURCES
     src/bc_special.c
     src/bc_surfacedomain.c
     src/cfd_dem_coupling.c
+    src/cfd_dem_lammps_surf.cpp
     src/decomp_interface.c
     src/density.c
     src/dp_comm.c
@@ -1162,6 +1164,7 @@ endif()
 # headers
 set_source_files_properties(
   src/dp_ghost.cpp src/sl_epetra_util.cpp src/adapt/omega_h_interface.cpp
+  src/cfd_dem_lammps_surf.cpp
   PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 
 # Most people probably want this for use with Goma TPLs

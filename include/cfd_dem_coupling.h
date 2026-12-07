@@ -51,6 +51,13 @@ extern "C" {
 
 #define CFD_DEM_NAME_LEN 64
 
+/* DEM walls generated from side sets ("DEM Wall Side Sets", "DEM Wall Arguments") */
+#define CFD_DEM_MAX_WALL_SS  64
+#define CFD_DEM_WALL_ARG_LEN 512
+#define CFD_DEM_WALL_FIX_ID  "goma_dem_walls"
+#define CFD_DEM_WALL_MOL_ID  "goma_dem_walls"
+#define CFD_DEM_WALL_FILE    "goma_dem_walls.mol"
+
 /* External fields filled by the coupler, e.g. "External Field = DEM_FX Q1 CFD_DEM".
  * They are not read from, decomposed, or renamed as files. */
 #define CFD_DEM_FIELD_SOURCE "CFD_DEM"
@@ -69,6 +76,9 @@ struct Cfd_Dem_Specs {
   double depth_2d;                      /* "DEM 2D Depth" for 2D goma + 3D particles    */
   char drag_field_names[DIM][CFD_DEM_NAME_LEN]; /* "DEM Drag Field Names"               */
   int drag_field_index[DIM]; /* resolved efv index of each drag field, -1 if unused     */
+  int num_wall_ss;                      /* "DEM Wall Side Sets" count, 0 = no walls     */
+  int wall_ss_ids[CFD_DEM_MAX_WALL_SS]; /* side set ids turned into DEM walls          */
+  char wall_args[CFD_DEM_WALL_ARG_LEN]; /* "DEM Wall Arguments": fix surface/global args */
 };
 
 /* Statically initialized with defaults in cfd_dem_coupling.c; broadcast in noahs_ark. */

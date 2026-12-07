@@ -23,6 +23,8 @@ LAMMPS checkout instead of downloading.
     DEM Minimum Void Fraction = <float>
     DEM 2D Depth = <float>
     DEM Drag Field Names = <name_x> <name_y> [name_z]
+    DEM Wall Side Sets = <ss_id> [ss_id ...]
+    DEM Wall Arguments = <fix surface/global arguments>
 
 -----------------------
 Description / Usage
@@ -91,6 +93,24 @@ The cards may appear anywhere in the input file; by convention they are placed i
     These fields start at zero, are filled by the coupler, and are written to the output
     EXODUS II file.
 
+**DEM Wall Side Sets**
+    Side sets of the *Goma* mesh that become DEM walls. *Goma* turns every side into one
+    segment (linear sides) or two segments through the midside node (quadratic sides). For a 2D
+    mesh with 3D LAMMPS, each segment is extruded over the LAMMPS box z extent (which should
+    equal ``DEM 2D Depth``) as two triangles; for 2D LAMMPS the segments are lines. The surfaces
+    are written to ``goma_dem_walls.mol`` and read by
+    ``fix goma_dem_walls all surface/global input mol goma_dem_walls <DEM Wall Arguments>``,
+    which *Goma* creates after reading the LAMMPS input file. Walls sharing a mesh node are
+    connected. Leave open boundaries (inlets/outlets) out of the list. Requires LAMMPS with
+    the ``GRANSURF`` package and the ``external`` move style of ``fix surface/global`` (see
+    *Moving walls* below). Currently 2D meshes only.
+
+**DEM Wall Arguments**
+    The remainder of the ``fix surface/global`` command after ``input mol <id>``: the contact
+    model and any options, e.g.
+    ``model * * granular hooke 2.0 0.3 tangential linear_nohistory 1.0 0.4 damping coeff_restitution``.
+    Required with ``DEM Wall Side Sets``.
+
 The void fraction unknown must be pinned with ``BC = FIX NS <all nodes> VOID_FRACTION 0``;
 the coupler overwrites the ``VOID_FRACTION`` degrees of freedom (and their time derivative)
 before every *Goma* step.
@@ -113,6 +133,8 @@ Examples
     DEM Drag Model                   = DI_FELICE
     DEM Coupling Mode                = TWO_WAY
     DEM 2D Depth                     = 1.0
+    DEM Wall Side Sets               = 1 2 3
+    DEM Wall Arguments               = model * * granular hooke 2.0 0.3 tangential linear_nohistory 1.0 0.4 damping coeff_restitution
     ...
     BC = FIX NS 100 VOID_FRACTION 0
 
@@ -146,10 +168,30 @@ shape functions and lumped vertex volumes. Values at midside, face and center no
 quadratic elements are interpolated from the vertices. Particles should be smaller than the
 mesh cells (a common rule of thumb is cells of at least three particle diameters).
 
+*Moving meshes (ALE).* With ``Mesh Motion = ARBITRARY`` and mesh equations, the coupler
+works on the current mesh: before every DEM interval the node positions are rebuilt from the
+undeformed coordinates plus the mesh displacement at :math:`t^{n+1}`, and the element bounding
+boxes, lumped vertex volumes, higher-order node weights and point location bins are recomputed.
+Particles (at :math:`t^n`) are located in that mesh for the drag, and the void fraction and
+reaction built after the run use it as well. The nodal void fraction rate is therefore the rate
+following the mesh, and the VANS continuity equation subtracts the mesh convection,
+:math:`\partial\epsilon/\partial t|_{\mathbf{x}} = \dot\epsilon|_{mesh} - \dot{\mathbf{x}}_m
+\cdot\nabla\epsilon`, as the VANS momentum equation does with :math:`\mathbf{v}-\dot{\mathbf{x}}_m`.
+
+*Moving walls.* *Goma* drives the wall points with ``fix_modify goma_dem_walls move 1 external``:
+over each DEM interval every point moves linearly from the wall node position at :math:`t^n` to
+the one at :math:`t^{n+1}`, so the walls stay on the mesh boundary exactly (checked after every
+run). Each surface element presents, as its contact velocity, the average of the *fluid*
+velocity at its nodes. For no-slip walls that is the wall material velocity, which differs from
+the mesh velocity where nodes slide along a stationary wall. Surface normals and radii are
+recomputed every DEM step; connectivity (edge/corner classification) is fixed at creation, so
+deformations should not fold walls.
+
 *Parallel.* Both codes share ``MPI_COMM_WORLD``. In this version every rank gathers every
 particle, which is simple and robust for moderate particle counts.
 
-*Limitations.* Fixed (non-deforming) meshes of tri/quad or tet/hex elements; no level set,
+*Limitations.* Tri/quad or tet/hex elements, fixed or ALE (``ARBITRARY``) mesh motion; DEM
+walls from side sets for 2D meshes only; no mesh adaptation, level set,
 augmenting conditions, XFEM, particle tracking, segregated solves or LIBRARY_MODE. LAMMPS
 atom IDs must fit in a 32-bit ``int``.
 

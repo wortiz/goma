@@ -3541,6 +3541,44 @@ void rd_cfd_dem_specs(FILE *ifp, char *input) {
            cfd_dem->drag_field_names[2]);
   ECHO(echo_string, echo_file);
 
+  if (look_for_optional(ifp, "DEM Wall Side Sets", input, '=') == 1) {
+    char line[MAX_CHAR_IN_INPUT];
+    if (fgets(line, sizeof(line), ifp) == NULL)
+      GOMA_EH(GOMA_ERROR, "Error reading DEM Wall Side Sets");
+    char *tok = strtok(line, " \t\n");
+    cfd_dem->num_wall_ss = 0;
+    while (tok != NULL && tok[0] != '#') {
+      if (cfd_dem->num_wall_ss == CFD_DEM_MAX_WALL_SS)
+        GOMA_EH(GOMA_ERROR, "DEM Wall Side Sets: at most %d side sets", CFD_DEM_MAX_WALL_SS);
+      char *end = NULL;
+      long id = strtol(tok, &end, 10);
+      if (end == tok || *end != '\0' || id <= 0)
+        GOMA_EH(GOMA_ERROR, "DEM Wall Side Sets: expected positive side set ids, found %s", tok);
+      cfd_dem->wall_ss_ids[cfd_dem->num_wall_ss++] = (int)id;
+      tok = strtok(NULL, " \t\n");
+    }
+    if (cfd_dem->num_wall_ss == 0)
+      GOMA_EH(GOMA_ERROR, "DEM Wall Side Sets needs at least one side set id");
+    int len = snprintf(echo_string, MAX_CHAR_ECHO_INPUT, "%s =", "DEM Wall Side Sets");
+    for (int i = 0; i < cfd_dem->num_wall_ss && len < MAX_CHAR_ECHO_INPUT; i++)
+      len += snprintf(echo_string + len, MAX_CHAR_ECHO_INPUT - len, " %d", cfd_dem->wall_ss_ids[i]);
+    ECHO(echo_string, echo_file);
+
+    if (look_for_optional(ifp, "DEM Wall Arguments", input, '=') != 1)
+      GOMA_EH(GOMA_ERROR, "DEM Wall Side Sets requires \"DEM Wall Arguments = model ...\"");
+    if (fgets(cfd_dem->wall_args, sizeof(cfd_dem->wall_args), ifp) == NULL)
+      GOMA_EH(GOMA_ERROR, "Error reading DEM Wall Arguments");
+    char *hash = strchr(cfd_dem->wall_args, '#');
+    if (hash != NULL)
+      *hash = '\0';
+    strip(cfd_dem->wall_args);
+    if (strlen(cfd_dem->wall_args) == 0)
+      GOMA_EH(GOMA_ERROR, "DEM Wall Arguments is empty");
+    snprintf(echo_string, MAX_CHAR_ECHO_INPUT, "%s = %s", "DEM Wall Arguments",
+             cfd_dem->wall_args);
+    ECHO(echo_string, echo_file);
+  }
+
   if (TimeIntegration != TRANSIENT)
     GOMA_EH(GOMA_ERROR, "CFD-DEM Coupling requires Time integration = transient");
   if (upd->vans_model <= 0)

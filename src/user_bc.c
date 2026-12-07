@@ -118,9 +118,18 @@ dbl velo_vary_fnc(const int velo_condition,
 
     f = coeff * (R * R - r * r);
 
+
     /*  f = -a2*x2/radius; */
   } else if (velo_condition == VVARY_BC) {
-    f = 0;
+    /* Squeeze-flow lid (squish test): sinusoidal stroke
+     *   y_lid(t) = y0 - (A/2) (1 - cos(2 pi t / T))
+     *   v_lid(t) = -(pi A / T) sin(2 pi t / T)
+     * p[0] = A, total stroke (lid travels down A at t = T/2, back up at t = T)
+     * p[1] = T, period
+     */
+    double A = p[0];
+    double T = p[1];
+    f = -(M_PIE * A / T) * sin(2.0 * M_PIE * time / T);
   } else if (velo_condition == WVARY_BC) {
 
     double y = x2, x = x1;
@@ -138,6 +147,7 @@ dbl velo_vary_fnc(const int velo_condition,
     double r = sqrt((y - y0) * (y - y0) + (x - x0) * (x - x0));
 
     f = coeff * (R * R - r * r);
+    if (time > 50) f = 0;
   }
   return (f);
 
@@ -219,7 +229,7 @@ dbl dvelo_vary_fnc_d1(const int velo_condition MAYBE_UNUSED,
 
   if (velo_condition == VVARY_BC) {
     /*  f = a2*(1.0 - x1*drdx1/radius)/radius; */
-    f = 2.0;
+    f = 0.0; /* squish lid velocity is spatially uniform */
   } else if (velo_condition == UVARY_BC) {
     f = 0.;
     /*   f = -a2*x2*drdx1/radius/radius; */
