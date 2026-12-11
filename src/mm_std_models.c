@@ -610,6 +610,59 @@ int suspend_momentum_source(dbl f[DIM], /* Body force. */
   }
   return (status);
 }
+int suspend_mixture_momentum_source(dbl f[DIM], /* Body force. */
+                            MOMENTUM_SOURCE_DEPENDENCE_STRUCT *df) {
+  int eqn, var;
+  int a;
+
+  int species;
+
+  int j;
+  int status = 1;
+
+  /* Begin Execution */
+
+  /* difference between solid phase density and fluid phase density */
+  if (mp->DensityModel == SUSPENSION) {
+    species = (int)mp->u_density[0];
+  } else {
+    GOMA_EH(GOMA_ERROR, "No suspension momentum source without suspension density model.");
+    return (status);
+  }
+  dbl rhof = mp->u_density[1];
+  dbl rhop = mp->u_density[2];
+  dbl rho = rhof * (1 - fv->c[species]) + rhop * fv->c[species];
+  dbl d_rho_dC = -rhof + rhop;
+
+  dbl g[DIM];
+  g[0] = mp->momentum_source[0];
+  g[1] = mp->momentum_source[1];
+  g[2] = mp->momentum_source[2];
+
+  /* Species piece */
+  if (pd->gv[MASS_FRACTION]) {
+    for (a = 0; a < DIM; a++)
+    {
+      eqn = R_MOMENTUM1 + a;
+      if (pd->e[pg->imtrx][eqn] & T_SOURCE) {
+        f[a] += rho*g[a];
+      }
+    }
+  }
+
+  if (pd->v[pg->imtrx][MASS_FRACTION] && df != NULL) {
+    var = MASS_FRACTION;
+    for (a = 0; a < DIM; a++) {
+      eqn = R_MOMENTUM1 + a;
+      if (pd->e[pg->imtrx][eqn] & T_SOURCE) {
+        for (j = 0; j < ei[pg->imtrx]->dof[var]; j++) {
+          df->C[a][species][j] += d_rho_dC * g[a] * bf[var]->phi[j];
+        }
+      }
+    }
+  }
+  return (status);
+}
 
 /*
  * This the momentum source term for problems
@@ -5165,8 +5218,8 @@ int suspension_balance(struct Species_Conservation_Terms *st, int w) /* species 
   /* this is the hindered settling term that modifies the flux */
   M = Dg * f;
   dM_dy = Dg * df_dy;
-  // dM_dmu = Dg * df_dmu;
-  dM_dmu = 0.;
+  dM_dmu = Dg * df_dmu;
+  // dM_dmu = 0.;
 
   /* assemble residual */
   for (a = 0; a < dim; a++) {

@@ -53,7 +53,7 @@
 dbl velo_vary_fnc(const int velo_condition,
                   const dbl x1,
                   const dbl x2,
-                  const dbl x3,
+                  const dbl x3 MAYBE_UNUSED,
                   const dbl p[] MAYBE_UNUSED,
                   const dbl time MAYBE_UNUSED) {
   /*  dbl v_max, gap, u, midpt, channel; */
@@ -102,21 +102,42 @@ dbl velo_vary_fnc(const int velo_condition,
         a1 = 0.;
       }
     */
-    double y = x2, z = x3;
+    // double y = x2, z = x3;
+    //
+    // // origin of circle
+    // double z0 = 0.0; //(2.162810-1.21031)*0.5 + 1.21031;
+    // double y0 = 0.0;
+    //
+    // double R = 0.1; // 0.254*0.25;//0.1; // Radius of tube
+    //
+    // double v_max = 5 * tanh(time);
+    //
+    // double coeff = v_max * (1 / (R * R));
+    //
+    // double r = sqrt((y - y0) * (y - y0) + (z - z0) * (z - z0));
+    //
+    // f = coeff * (R * R - r * r);
+    //
+    dbl p1 = p[0];
+    dbl p2 = p[1];
+    dbl p3 = p[2];
 
-    // origin of circle
-    double z0 = 0.0; //(2.162810-1.21031)*0.5 + 1.21031;
-    double y0 = 0.0;
+    // if (time > 150) {
+    //   // check distance from initial position
+    //   dist = fv->d[0];
+    //   dbl vcurr = p1 * sin(p2 + p3 * 150);
+    //   if (vcurr > 0 && time < 151) {
+    //     // ramp to 0;
+    //     f = vcurr - vcurr*(time-150) / 1;
+    //   } else if (dist >= 1e-5 && (vcurr <= 0 || time >= 151)) {
+    //     // move back to original position
+    //     f = -dist;
+    //   } else {
+    //     f = 0;
+    //   }
+    // }
 
-    double R = 0.1; // 0.254*0.25;//0.1; // Radius of tube
-
-    double v_max = 5 * tanh(time);
-
-    double coeff = v_max * (1 / (R * R));
-
-    double r = sqrt((y - y0) * (y - y0) + (z - z0) * (z - z0));
-
-    f = coeff * (R * R - r * r);
+    f = p1 * sin(p2 + p3 * time);
 
     /*  f = -a2*x2/radius; */
   } else if (velo_condition == VVARY_BC) {

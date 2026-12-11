@@ -13468,3 +13468,39 @@ void fickian_charged_gradient_bc(double func[],
 }
 
 /* End of fickian_charged_surf_gradient_bc */
+
+void ysaturated_colloc_surf(double *func,
+           double d_func[] MAYBE_UNUSED,     /* defined [MAX_VARIABLE_TYPES + MAX_CONC] */
+           const double R,
+           const int wspec) {
+
+  double psat[MAX_CONC] = {0.}, dpsatdt[MAX_CONC] = {0.};
+            *func = 0;
+
+  if (mp->VaporPressureModel[wspec] == ANTOINE) {
+    antoine_psat(mp->u_vapor_pressure[wspec], &psat[wspec], &dpsatdt[wspec]);
+    mp->vapor_pressure[wspec] = psat[wspec];
+  } else if (mp->VaporPressureModel[wspec] == RIEDEL) {
+    riedel_psat(mp->u_vapor_pressure[wspec], &psat[wspec], &dpsatdt[wspec]);
+    mp->vapor_pressure[wspec] = psat[wspec];
+  } else {
+    GOMA_EH(GOMA_ERROR, "Unknown Vapor Pressure Model in YSATURATED BC");
+  }
+
+  dbl T;
+  if (pd->gv[TEMPERATURE]) {
+    T = fv->T;
+  } else {
+    T = mp->reference[TEMPERATURE];
+  }
+
+  *func = fv->c[wspec] - psat[wspec]/(R * T);
+
+  if (pd->e[pg->imtrx][MASS_FRACTION]) {
+    d_func[MAX_VARIABLE_TYPES+wspec] = 1;
+  }
+  if (pd->e[pg->imtrx][TEMPERATURE]) {
+    d_func[MAX_VARIABLE_TYPES+wspec] = psat[wspec]/(R * T * T) - dpsatdt[wspec] / (R * T) ;
+  }
+
+}

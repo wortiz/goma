@@ -19,18 +19,6 @@
 #ifndef GOMA_MM_FILL_SPECIES_H
 #define GOMA_MM_FILL_SPECIES_H
 
-#ifdef EXTERN
-#undef EXTERN
-#endif
-
-#ifdef GOMA_MM_FILL_SPECIES_C
-#define EXTERN /* do nothing */
-#endif
-
-#ifndef GOMA_MM_FILL_SPECIES_C
-#define EXTERN extern
-#endif
-
 #include "el_elm.h"
 #include "mm_as_structs.h"
 #include "mm_fill_energy.h"
@@ -40,14 +28,14 @@
 #include "rf_fem_const.h"
 #include "std.h"
 
-EXTERN int assemble_mass_transport /* mm_fill_species.c                      */
+GOMA_EXTERN int assemble_mass_transport /* mm_fill_species.c                      */
     (double time,                  /* time - present time valuel; KSC           */
      double tt,                    /* tt - parm to vary time integration from
                                     * explicit (tt = 1) to implicit (tt = 0)    */
      double dt,                    /* dt - current time step size               */
      PG_DATA *pg_data);
 
-EXTERN int assemble_mass_transport_path_dependence(
+GOMA_EXTERN int assemble_mass_transport_path_dependence(
     double,               /* time - present time valuel; KSC           */
     double,               /* tt - parameter to vary time integration from
                            * explicit (tt = 1) to implicit (tt = 0)    */
@@ -61,7 +49,7 @@ EXTERN int assemble_mass_transport_path_dependence(
                            * From routine "element_velocity."          */
     const dbl[DIM][MDE]); /* dvc_dnode                                 */
 
-EXTERN void mass_flux_surf_mtc                     /* mm_fill_species.c                         */
+GOMA_EXTERN void mass_flux_surf_mtc                     /* mm_fill_species.c                         */
     (dbl[MAX_CONC],                                /* mass_flux                                 */
      dbl[MAX_CONC][MAX_VARIABLE_TYPES + MAX_CONC], /* d_mass_flux           */
      double,                                       /* Tsurf_quad - temperature at the surface   */
@@ -72,7 +60,7 @@ EXTERN void mass_flux_surf_mtc                     /* mm_fill_species.c         
                                                     * (cgs?? MKS units)                         */
      double);                                      /* Y_c - bath temperature (Kelvin)	     */
 
-EXTERN void mass_flux_surf_BV(dbl mass_flux[MAX_CONC],
+GOMA_EXTERN void mass_flux_surf_BV(dbl mass_flux[MAX_CONC],
                               dbl d_mass_flux[MAX_CONC][MAX_VARIABLE_TYPES + MAX_CONC],
                               int wspec,     /* species number                     */
                               double nu,     /* stoichiometric coefficient         */
@@ -84,7 +72,7 @@ EXTERN void mass_flux_surf_BV(dbl mass_flux[MAX_CONC],
                               double U0,     /* open circuit electrolyte potential */
                               double T);     /* electrolyte solution temperature   */
 
-EXTERN void mass_flux_surf_HOR(dbl mass_flux[MAX_CONC],
+GOMA_EXTERN void mass_flux_surf_HOR(dbl mass_flux[MAX_CONC],
                                dbl d_mass_flux[MAX_CONC][MAX_VARIABLE_TYPES + MAX_CONC],
                                int wspec,     /* species number                          */
                                double ai0,    /* product of interfacial area by          */
@@ -99,7 +87,7 @@ EXTERN void mass_flux_surf_HOR(dbl mass_flux[MAX_CONC],
                                double n,      /* number of electrons involved in rxn     */
                                double V);     /* electrode potential                     */
 
-EXTERN void mass_flux_surf_ORR(dbl mass_flux[MAX_CONC],
+GOMA_EXTERN void mass_flux_surf_ORR(dbl mass_flux[MAX_CONC],
                                dbl d_mass_flux[MAX_CONC][MAX_VARIABLE_TYPES + MAX_CONC],
                                int wspec,  /* species number                            */
                                double ai0, /* product of interfacial area by            */
@@ -113,7 +101,7 @@ EXTERN void mass_flux_surf_ORR(dbl mass_flux[MAX_CONC],
                                double beta,   /* reaction order                            */
                                double n);     /* number of electrons involved in rxn       */
 
-EXTERN void mass_flux_surf_H2O_ANODE(dbl mass_flux[MAX_CONC],
+GOMA_EXTERN void mass_flux_surf_H2O_ANODE(dbl mass_flux[MAX_CONC],
                                      dbl d_mass_flux[MAX_CONC][MAX_VARIABLE_TYPES + MAX_CONC],
                                      int wspec,  /* species number                          */
                                      double ai0, /* product of interfacial area by          */
@@ -126,7 +114,7 @@ EXTERN void mass_flux_surf_H2O_ANODE(dbl mass_flux[MAX_CONC],
                                      double U0a,    /* Open-circuit potential for HOR (V)      */
                                      double nd);    /* electro-osmatic drag coefficient        */
 
-EXTERN void mass_flux_surf_H2O_CATHODE(dbl mass_flux[MAX_CONC],
+GOMA_EXTERN void mass_flux_surf_H2O_CATHODE(dbl mass_flux[MAX_CONC],
                                        dbl d_mass_flux[MAX_CONC][MAX_VARIABLE_TYPES + MAX_CONC],
                                        int wspec,  /* species number                           */
                                        double ai0, /* product of interfacial area by           */
@@ -139,7 +127,7 @@ EXTERN void mass_flux_surf_H2O_CATHODE(dbl mass_flux[MAX_CONC],
                                        double U0c,    /* Open-circuit potential for ORR (V)       */
                                        double nd);    /* electro-osmatic drag coefficient         */
 
-EXTERN void mass_flux_surf_SULFIDATION(dbl mass_flux[MAX_CONC],
+GOMA_EXTERN void mass_flux_surf_SULFIDATION(dbl mass_flux[MAX_CONC],
                                        dbl d_mass_flux[MAX_CONC][MAX_VARIABLE_TYPES + MAX_CONC],
                                        int mode,     /* key word for sulfidation kinetic model */
                                        int wspec,    /* species number             */
@@ -152,7 +140,7 @@ EXTERN void mass_flux_surf_SULFIDATION(dbl mass_flux[MAX_CONC],
                                        double c_H2S, /* bulk concentration of H2S  */
                                        double c_O2); /* bulk concentration of O2   */
 
-EXTERN void mass_flux_surf_BV2 /* mm_fill_species.c - RSL 5/28/02         */
+GOMA_EXTERN void mass_flux_surf_BV2 /* mm_fill_species.c - RSL 5/28/02         */
     (dbl,                      /* time                                            */
      dbl[MAX_CONC],            /* mass_flux                                       */
      dbl[MAX_CONC][MAX_VARIABLE_TYPES + MAX_CONC], /* d_mass_flux           */
@@ -165,7 +153,7 @@ EXTERN void mass_flux_surf_BV2 /* mm_fill_species.c - RSL 5/28/02         */
      double,  /* U0 -- standard open circuit potential           */
      double); /* T -- electrolyte temperature                    */
 
-EXTERN void mass_flux_surf_NI                      /* mm_fill_species.c - RSL 5/28/02    */
+GOMA_EXTERN void mass_flux_surf_NI                      /* mm_fill_species.c - RSL 5/28/02    */
     (dbl[MAX_CONC],                                /* mass_flux                          */
      dbl[MAX_CONC][MAX_VARIABLE_TYPES + MAX_CONC], /* d_mass_flux     */
      dbl,                                          /* time                                      */
@@ -174,7 +162,7 @@ EXTERN void mass_flux_surf_NI                      /* mm_fill_species.c - RSL 5/
      double,                                       /* PHI_E -- electrode potential              */
      double);                                      /* T -- electrolyte temperature              */
 
-EXTERN void mass_flux_surf_etch                    /* mm_fill_species.c    */
+GOMA_EXTERN void mass_flux_surf_etch                    /* mm_fill_species.c    */
     (dbl[DIM],                                     /* func                                      */
      dbl[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func        */
      const int,                                    /* wspec -- species number                   */
@@ -183,7 +171,7 @@ EXTERN void mass_flux_surf_etch                    /* mm_fill_species.c    */
      const double,                                 /* dt, current value of the time step        */
      const double);                                /* tt, parameter to vary time integration    */
 
-EXTERN void mass_flux_surf_const                   /* mm_fill_species.c - RSL 6/28/00   */
+GOMA_EXTERN void mass_flux_surf_const                   /* mm_fill_species.c - RSL 6/28/00   */
     (dbl[MAX_CONC],                                /* mass_flux                                 */
      dbl[MAX_CONC][MAX_VARIABLE_TYPES + MAX_CONC], /* d_mass_flux     */
      double,                                       /* Tsurf_quad - temperature at the surface   */
@@ -192,19 +180,19 @@ EXTERN void mass_flux_surf_const                   /* mm_fill_species.c - RSL 6/
      int,                                          /* wspec                                     */
      double);                                      /* const_mass_flux                           */
 
-EXTERN void mass_flux_surf_user_bc(double[DIM], /*  func                                     */
+GOMA_EXTERN void mass_flux_surf_user_bc(double[DIM], /*  func                                     */
                                    double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func */
                                    const int,      /* wspec - species number                    */
                                    const double[], /* p - parameterize species transfer model   */
                                    const dbl);     /* time  */
 
-EXTERN void mass_flux_alloy_surf(double[DIM], /*  func                                     */
+GOMA_EXTERN void mass_flux_alloy_surf(double[DIM], /*  func                                     */
                                  double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func */
                                  const int,      /* wspec - species number                    */
                                  const double[], /* p - parameterize species transfer model   */
                                  const dbl);     /* time  */
 
-EXTERN void yflux_disc_rxn_bc /* mm_fill_species.c                         */
+GOMA_EXTERN void yflux_disc_rxn_bc /* mm_fill_species.c                         */
     (double[],                /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func           */
      int,     /* wspec                                     */
@@ -215,7 +203,7 @@ EXTERN void yflux_disc_rxn_bc /* mm_fill_species.c                         */
      double,  /* dt, current value of the time step        */
      double); /* tt, parameter to vary time integration    */
 
-EXTERN void raoults_law /* mm_fill_species.c                         */
+GOMA_EXTERN void raoults_law /* mm_fill_species.c                         */
     (double[],          /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func           */
      int,     /* wspec                                     */
@@ -235,7 +223,7 @@ extern void raoults_law_new(double[],
                             double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE],
                             BOUNDARY_CONDITION_STRUCT *);
 
-EXTERN void flory_huggins /* mm_fill_species.c                         */
+GOMA_EXTERN void flory_huggins /* mm_fill_species.c                         */
     (double[],            /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func           */
      int,     /* wspec                                     */
@@ -244,7 +232,7 @@ EXTERN void flory_huggins /* mm_fill_species.c                         */
      int,     /* mode VOLUME or MASS based formulation     */
      double); /* amb_pres - ambient pressure               */
 
-EXTERN void kinematic_species_bc /* mm_fill_species.c                        */
+GOMA_EXTERN void kinematic_species_bc /* mm_fill_species.c                        */
     (double[DIM],                /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func           */
      int,              /* wspec current species no.                 */
@@ -255,7 +243,7 @@ EXTERN void kinematic_species_bc /* mm_fill_species.c                        */
                         * implicit (tt = 0)                         */
      dbl);             /* dt - current value of the time step       */
 
-EXTERN void mass_flux_surf_bc /* mm_fill_species.c                         */
+GOMA_EXTERN void mass_flux_surf_bc /* mm_fill_species.c                         */
     (double[],                /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func           */
      int,    /* wspec - species number of this BC         */
@@ -264,7 +252,7 @@ EXTERN void mass_flux_surf_bc /* mm_fill_species.c                         */
      dbl,    /* dt - current value of the time step       */
      dbl);   /* tt - parameter to vary time integration   */
 
-EXTERN void mass_flux_BV_surf_bc /* mm_fill_species.c                 */
+GOMA_EXTERN void mass_flux_BV_surf_bc /* mm_fill_species.c                 */
     (double[],                   /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func           */
      int,     /* wspec - species number of this BC         */
@@ -278,7 +266,7 @@ EXTERN void mass_flux_BV_surf_bc /* mm_fill_species.c                 */
      double,  /* dt - current value of the time step       */
      double); /* tt - parameter to vary time integration   */
 
-EXTERN void mass_flux_HOR_surf_bc(double func[],
+GOMA_EXTERN void mass_flux_HOR_surf_bc(double func[],
                                   double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func */
                                   int,     /* wspec - species number of this boundary condition   */
                                   double,  /* ai0 - product of interfacial area by                */
@@ -295,7 +283,7 @@ EXTERN void mass_flux_HOR_surf_bc(double func[],
                                   double,  /* dt - current value of the time step                 */
                                   double); /* tt - parameter to vary time integration             */
 
-EXTERN void mass_flux_ORR_surf_bc(double func[],
+GOMA_EXTERN void mass_flux_ORR_surf_bc(double func[],
                                   double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func */
                                   int,     /* wspec - species number of this boundary condition   */
                                   double,  /* ai0 - product of interfacial area by                */
@@ -311,7 +299,7 @@ EXTERN void mass_flux_ORR_surf_bc(double func[],
                                   double,  /* dt - current value of the time step                 */
                                   double); /* tt - parameter to vary time integration             */
 
-EXTERN void
+GOMA_EXTERN void
 mass_flux_H2O_ANODE_surf_bc(double func[],
                             double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func           */
                             int,     /* wspec - species number of this boundary condition   */
@@ -327,7 +315,7 @@ mass_flux_H2O_ANODE_surf_bc(double func[],
                             double,  /* dt - current value of the time step                 */
                             double); /* tt - parameter to vary time integration             */
 
-EXTERN void
+GOMA_EXTERN void
 mass_flux_H2O_CATHODE_surf_bc(double func[],
                               double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func */
                               int,     /* wspec - species number of this boundary condition   */
@@ -343,7 +331,7 @@ mass_flux_H2O_CATHODE_surf_bc(double func[],
                               double,  /* dt - current value of the time step                 */
                               double); /* tt - parameter to vary time integration             */
 
-EXTERN void mass_flux_SULFIDATION_surf_bc /* mm_fill_species.c         */
+GOMA_EXTERN void mass_flux_SULFIDATION_surf_bc /* mm_fill_species.c         */
     (double[],                            /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func           */
      int,     /* key word for sulfidation kinetic model    */
@@ -361,7 +349,7 @@ EXTERN void mass_flux_SULFIDATION_surf_bc /* mm_fill_species.c         */
      double,  /* dt - current value of the time step       */
      double); /* tt - parameter to vary time integration   */
 
-EXTERN void const_mass_flux_surf_bc /* mm_fill_species.c - RSL 6/28/00 */
+GOMA_EXTERN void const_mass_flux_surf_bc /* mm_fill_species.c - RSL 6/28/00 */
     (double[],                      /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func     */
      int,    /* wspec - species number of this BC         */
@@ -370,7 +358,7 @@ EXTERN void const_mass_flux_surf_bc /* mm_fill_species.c - RSL 6/28/00 */
      dbl,    /* dt - current value of the time step       */
      dbl);   /* tt - parameter to vary time integration   */
 
-EXTERN void mass_flux_BV2_surf_bc /* mm_fill_species.c - RSL 5/28/02 */
+GOMA_EXTERN void mass_flux_BV2_surf_bc /* mm_fill_species.c - RSL 5/28/02 */
     (double[],                    /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func     */
      int,    /* wspec -- species number of this BC        */
@@ -384,7 +372,7 @@ EXTERN void mass_flux_BV2_surf_bc /* mm_fill_species.c - RSL 5/28/02 */
      dbl,    /* dt - current value of the time step       */
      dbl);   /* tt - parameter to vary time integration   */
 
-EXTERN void mass_flux_NI_surf_bc /* mm_fill_species.c - RSL 5/28/02 */
+GOMA_EXTERN void mass_flux_NI_surf_bc /* mm_fill_species.c - RSL 5/28/02 */
     (double[],                   /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func     */
      int,    /* wspec -- species number of this BC        */
@@ -394,7 +382,7 @@ EXTERN void mass_flux_NI_surf_bc /* mm_fill_species.c - RSL 5/28/02 */
      dbl,    /* dt - current value of the time step       */
      dbl);   /* tt - parameter to vary time integration   */
 
-EXTERN void mass_flux_surf_antoine_bc /* mm_fill_species.c                         */
+GOMA_EXTERN void mass_flux_surf_antoine_bc /* mm_fill_species.c                         */
     (double[],                        /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func           */
      double[DIM],                  /* x_dot - mesh velocity                     */
@@ -405,7 +393,7 @@ EXTERN void mass_flux_surf_antoine_bc /* mm_fill_species.c                      
      int,                          /* bc_input_id                               */
      struct Boundary_Condition *); /* BC_Types                            */
 
-EXTERN void current_BV2_surf_bc /* mm_fill_species.c - RSL 5/28/02 */
+GOMA_EXTERN void current_BV2_surf_bc /* mm_fill_species.c - RSL 5/28/02 */
     (double[],                  /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func     */
      int,    /* wspec -- species number of this BC        */
@@ -419,7 +407,7 @@ EXTERN void current_BV2_surf_bc /* mm_fill_species.c - RSL 5/28/02 */
      dbl,    /* dt - current value of the time step       */
      dbl);   /* tt - parameter to vary time integration   */
 
-EXTERN void current_NI_surf_bc /* mm_fill_species.c - RSL 5/28/02 */
+GOMA_EXTERN void current_NI_surf_bc /* mm_fill_species.c - RSL 5/28/02 */
     (double[],                 /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func     */
      int,    /* wspec -- dummy variable                   */
@@ -443,7 +431,7 @@ void mass_flux_equil_mtc(dbl mass_flux[MAX_CONC],
                          double alpha_v, /* alpha van laar act. coeff. model      */
                          double beta_v); /* beta van laar act. coeff. model       */
 
-EXTERN void mtc_chilton_coburn              /* mm_fill_species.c                         */
+GOMA_EXTERN void mtc_chilton_coburn              /* mm_fill_species.c                         */
     (double *,                              /* mtc                                 */
      double[MAX_VARIABLE_TYPES + MAX_CONC], /* d_mtc           */
      int,                                   /* wspec - species no.                       */
@@ -452,7 +440,7 @@ EXTERN void mtc_chilton_coburn              /* mm_fill_species.c                
      double,                                /* amb_pres - ambient pressure               */
      double);                               /* diffusivity_gas	             */
 
-EXTERN void get_equil_surf_bc /* mm_fill_species.c                         */
+GOMA_EXTERN void get_equil_surf_bc /* mm_fill_species.c                         */
     (double[],                /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func           */
      int,    /* mode - model on which the VLE is based    */
@@ -465,7 +453,7 @@ EXTERN void get_equil_surf_bc /* mm_fill_species.c                         */
      dbl,    /* dt - current value of the time step       */
      dbl);   /* tt - parameter to vary time integration   */
 
-EXTERN void act_coeff                   /* mm_fill_species.c                         */
+GOMA_EXTERN void act_coeff                   /* mm_fill_species.c                         */
     (dbl[MAX_CONC],                     /* ln_gamma                                  */
      dbl[MAX_CONC][MAX_CONC],           /* dln_gamma_dC                             */
      dbl[MAX_CONC][MAX_CONC][MAX_CONC], /* d2ln_gamma_dC2                 */
@@ -473,7 +461,7 @@ EXTERN void act_coeff                   /* mm_fill_species.c                    
      int,                               /* which activity model                     */
      int);                              /* species number                           */
 
-EXTERN void sus_mass_flux_surf_bc /* mm_fill_species.c                       */
+GOMA_EXTERN void sus_mass_flux_surf_bc /* mm_fill_species.c                       */
     (double[],                    /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func           */
      const int,                                       /* sus_species - species number of this
@@ -484,7 +472,7 @@ EXTERN void sus_mass_flux_surf_bc /* mm_fill_species.c                       */
                        * from BE(0) to CN(1/2) to FE(1)            */
      const dbl[DIM]); /* element size                              */
 
-EXTERN void kin_bc_leak /* mm_fill_species.c                         */
+GOMA_EXTERN void kin_bc_leak /* mm_fill_species.c                         */
     (double[],          /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func           */
      double[DIM],                  /* x_dot - mesh velocity                     */
@@ -495,7 +483,7 @@ EXTERN void kin_bc_leak /* mm_fill_species.c                         */
      int,                          /* bc_input_id                               */
      struct Boundary_Condition *); /* BC_Types                            */
 
-EXTERN void kin_bc_antoine /* mm_fill_species.c                         */
+GOMA_EXTERN void kin_bc_antoine /* mm_fill_species.c                         */
     (double[],             /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func           */
      double[DIM],                  /* x_dot - mesh velocity                     */
@@ -506,7 +494,7 @@ EXTERN void kin_bc_antoine /* mm_fill_species.c                         */
      int,                          /* bc_input_id                               */
      struct Boundary_Condition *); /* BC_Types                            */
 
-EXTERN void compute_leak_velocity /* mm_fill_species.c                       */
+GOMA_EXTERN void compute_leak_velocity /* mm_fill_species.c                       */
     (double *,                    /* vnorm                                     */
      NORMAL_VELOCITY_DEPENDENCE_STRUCT *,
      dbl,                          /* tt - parameter to vary time integration
@@ -516,7 +504,7 @@ EXTERN void compute_leak_velocity /* mm_fill_species.c                       */
      struct Boundary_Condition *,  /* bc                                  */
      struct Boundary_Condition *); /* fluxbc                              */
 
-EXTERN void compute_leak_velocity_heat /* mm_fill_species.c                       */
+GOMA_EXTERN void compute_leak_velocity_heat /* mm_fill_species.c                       */
     (double *,                         /* vnorm                                     */
      NORMAL_VELOCITY_DEPENDENCE_STRUCT *,
      dbl,                          /* tt - parameter to vary time integration
@@ -526,7 +514,7 @@ EXTERN void compute_leak_velocity_heat /* mm_fill_species.c                     
      struct Boundary_Condition *,  /* bc                                  */
      struct Boundary_Condition *); /* fluxbc                              */
 
-EXTERN void compute_leak_energy /* mm_fill_species.c                       */
+GOMA_EXTERN void compute_leak_energy /* mm_fill_species.c                       */
     (double *,                  /* enorm                                     */
      NORMAL_ENERGY_DEPENDENCE_STRUCT *,
      dbl,                          /* tt - parameter to vary time integration
@@ -536,7 +524,7 @@ EXTERN void compute_leak_energy /* mm_fill_species.c                       */
      struct Boundary_Condition *,  /* bc                                  */
      struct Boundary_Condition *); /* fluxbc                              */
 
-EXTERN void kin_bc_electrodeposition /* mm_fill_species.c - RSL 5/28/02   */
+GOMA_EXTERN void kin_bc_electrodeposition /* mm_fill_species.c - RSL 5/28/02   */
     (double[],                       /* func                                         */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func        */
      dbl,                          /* time - current value of the time             */
@@ -545,7 +533,7 @@ EXTERN void kin_bc_electrodeposition /* mm_fill_species.c - RSL 5/28/02   */
      int,                          /* bc_input_id                                  */
      struct Boundary_Condition *); /* BC_Types                         */
 
-EXTERN void vnorm_bc_electrodeposition /* mm_fill_species.c - RSL 5/30/02 */
+GOMA_EXTERN void vnorm_bc_electrodeposition /* mm_fill_species.c - RSL 5/30/02 */
     (double[],                         /* func                                         */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func        */
      dbl,                          /* tt - parameter to vary time integration      */
@@ -554,7 +542,7 @@ EXTERN void vnorm_bc_electrodeposition /* mm_fill_species.c - RSL 5/30/02 */
      int,                          /* bc_input_id                                  */
      struct Boundary_Condition *); /* BC_Types                         */
 
-EXTERN void lat_heat_bc /* mm_fill_species.c                         */
+GOMA_EXTERN void lat_heat_bc /* mm_fill_species.c                         */
     (double[],          /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func           */
      double[DIM],                  /* x_dot - mesh velocity                     */
@@ -565,7 +553,7 @@ EXTERN void lat_heat_bc /* mm_fill_species.c                         */
      int,                          /* bc_input_id                               */
      struct Boundary_Condition *); /* BC_Types                            */
 
-EXTERN void lat_heat_internal_bc /* mm_fill_species.c                        */
+GOMA_EXTERN void lat_heat_internal_bc /* mm_fill_species.c                        */
     (double[],                   /* func                                      */
      double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE], /* d_func           */
      const double,                                    /* tt - parameter to vary time integration
@@ -575,7 +563,7 @@ EXTERN void lat_heat_internal_bc /* mm_fill_species.c                        */
      const int,                          /* bc_input_id                               */
      const struct Boundary_Condition *); /* BC_Types                      */
 
-EXTERN int get_convection_velocity /* cf mm_fill_species.c */
+GOMA_EXTERN int get_convection_velocity /* cf mm_fill_species.c */
     (double[DIM],                  /* vconv - Calculated convection velocity */
      double[DIM],                  /* vconv_old - Calculated convection velocity
                                     * at previous time*/
@@ -583,7 +571,7 @@ EXTERN int get_convection_velocity /* cf mm_fill_species.c */
      double,  /* dt */
      double); /* tt */
 
-EXTERN int get_continuous_species_terms   /* mm_fill_species.c                 */
+GOMA_EXTERN int get_continuous_species_terms   /* mm_fill_species.c                 */
     (struct Species_Conservation_Terms *, /* st                            */
      double,                              /* time - present time value; KSC: 10/98     */
      double,                              /* tt - parameter to vary time integration
@@ -592,57 +580,61 @@ EXTERN int get_continuous_species_terms   /* mm_fill_species.c                 *
      double,                              /* dt - current time step size               */
      const double[DIM]);                  /* element size                              */
 
-EXTERN void ludcmp                           /* mm_fill_species.c                         */
+GOMA_EXTERN void ludcmp                           /* mm_fill_species.c                         */
     (double[MAX_CONC * DIM][MAX_CONC * DIM], /* a                             */
      int,                                    /* n                                         */
      int[MAX_CONC * DIM],                    /* indx                                      */
      double);                                /* d                                         */
 
-EXTERN void lubksb                           /* mm_fill_species.c                         */
+GOMA_EXTERN void lubksb                           /* mm_fill_species.c                         */
     (double[MAX_CONC * DIM][MAX_CONC * DIM], /* a                             */
      int,                                    /* n                                         */
      int[MAX_CONC * DIM],                    /* indx                                      */
      double[MAX_CONC * DIM]);                /* b                                         */
 
-EXTERN int Stefan_Maxwell_diff_flux       /* mm_fill_species.c                     */
+GOMA_EXTERN int Stefan_Maxwell_diff_flux       /* mm_fill_species.c                     */
     (struct Species_Conservation_Terms *, /* st                            */
      double,                              /* time                                      */
      double);                             /* dt                                        */
 
-EXTERN int fickian_charged_flux           /* mm_fill_species.c                         */
+GOMA_EXTERN int fickian_charged_flux           /* mm_fill_species.c                         */
     (struct Species_Conservation_Terms *, /* st                            */
      int);                                /* w                                         */
 
-EXTERN int fickian_charged_flux_x         /* mm_fill_species.c -- RSL 9/18/00        */
+GOMA_EXTERN int fickian_charged_flux_x         /* mm_fill_species.c -- RSL 9/18/00        */
     (struct Species_Conservation_Terms *, /* st                            */
      double,                              /* time                                      */
      double);                             /* dt                                        */
 
-EXTERN int fickian_flux                   /* mm_fill_species.c                         */
+GOMA_EXTERN int fickian_flux                   /* mm_fill_species.c                         */
     (struct Species_Conservation_Terms *, /* st                            */
      int);                                /* w                                         */
 
-EXTERN int generalized_fickian_flux       /* mm_fill_species.c                     */
+GOMA_EXTERN int generalized_fickian_flux       /* mm_fill_species.c                     */
     (struct Species_Conservation_Terms *, /* st                            */
      int);                                /* w                                         */
 
-EXTERN int assemble_invariant /* mm_fill_species.c                         */
+GOMA_EXTERN int assemble_invariant /* mm_fill_species.c                         */
     (double,                  /* tt - parm to vary time integration from
                                * explicit (tt = 1) to implicit (tt = 0)    */
      double);                 /* dt - time step size                       */
 
-EXTERN int get_particle_convection_velocity /* mm_fill_species.c             */
+GOMA_EXTERN int get_particle_convection_velocity /* mm_fill_species.c             */
     (double[DIM],                           /* pvconv                                    */
      double[DIM],                           /* pvconv_old - previous time                */
      CONVECTION_VELOCITY_DEPENDENCE_STRUCT *,
      double,  /* dt                                        */
      double); /* tt   */
 
-EXTERN int ls_modulate_speciessource(int, struct Species_Conservation_Terms *);
+GOMA_EXTERN int ls_modulate_speciessource(int, struct Species_Conservation_Terms *);
 
-EXTERN void fickian_charged_gradient_bc(double[],
+GOMA_EXTERN void fickian_charged_gradient_bc(double[],
                                         double[DIM][MAX_VARIABLE_TYPES + MAX_CONC][MDE],
                                         int,     /* species number of this boundary condition */
                                         double); /* Value for normal surface gradient component */
 
+GOMA_EXTERN void ysaturated_colloc_surf(double *func,
+           double d_func[] MAYBE_UNUSED,     /* defined [MAX_VARIABLE_TYPES + MAX_CONC] */
+           const double R,
+           const int wspec);
 #endif /* GOMA_MM_FILL_SPECIES_H */

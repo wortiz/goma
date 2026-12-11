@@ -712,6 +712,7 @@
 #define VLAR                    24820000
 #define SHELL_CONC_LS_BC        24850000
 #define YREACT_BC               30000000
+#define YSATURATED_BC              30000001
 
 /* Shear rate conditions */
 #define SH_BC 310000001

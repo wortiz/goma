@@ -47,6 +47,7 @@
 #include "mm_fill_porous.h"
 #include "mm_fill_rs.h"
 #include "mm_fill_solid.h"
+#include "mm_fill_species.h"
 #include "mm_fill_terms.h"
 #include "mm_fill_util.h"
 #include "mm_mp.h"
@@ -340,6 +341,10 @@ int apply_point_colloc_bc(double resid_vector[], /* Residual vector for the curr
 
             case T_USER_BC:
               tuser(&func, d_func, BC_Types[bc_input_id].u_BC, time_intermediate);
+              break;
+
+            case YSATURATED_BC:
+              ysaturated_colloc_surf(&func, d_func, BC_Types[bc_input_id].BC_Data_Float[0], BC_Types[bc_input_id].BC_Data_Int[0]);
               break;
 
             case DX_USER_BC:

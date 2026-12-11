@@ -8697,6 +8697,30 @@ void rd_mp_specs(FILE *imp, char input[], int mn, char *echo_file)
     }
     SPF_DBL_VEC(endofstring(es), 3, mat_ptr->momentum_source);
     SPF_DBL_VEC(endofstring(es), 1, mat_ptr->u_momentum_source);
+  } else if (!strcmp(model_name, "SUSPENSION_MIXTURE")) {
+    MomentumSourceModel = SUSPENSION_MIXTURE;
+    model_read = 1;
+    mat_ptr->MomentumSourceModel = MomentumSourceModel;
+    if (fscanf(imp, "%lf %lf %lf", &a0, &a1, &a2) != 3) {
+      sr = sprintf(err_msg, "Matl %s needs 4 constants for %s %s model.\n",
+                   pd_glob[mn]->MaterialName, "Navier-Stokes Source", "SUSPENSION_MIXTURE");
+      GOMA_EH(GOMA_ERROR, err_msg);
+    }
+
+    mat_ptr->len_u_momentum_source = 0;
+    mat_ptr->momentum_source[0] = a0; /* x component of gravitation */
+    mat_ptr->momentum_source[1] = a1; /* y component of gravitation */
+    mat_ptr->momentum_source[2] = a2; /* z component of gravitation */
+
+    /* fluid and solid densities are specified with the SUSPENSION
+       model on the density card */
+    if (mat_ptr->DensityModel != SUSPENSION) {
+      sr = sprintf(err_msg, "For matl %s, %s = \"%s\" needs %s = \"%s\".\n",
+                   pd_glob[mn]->MaterialName, "Navier-Stokes Source", "SUSPENSION_MIXTURE", "Density",
+                   "SUSPENSION");
+      GOMA_EH(GOMA_ERROR, err_msg);
+    }
+    SPF_DBL_VEC(endofstring(es), 3, mat_ptr->momentum_source);
   }
   /* MMH */
   else if (!strcmp(model_name, "SUSPENSION_PM")) {

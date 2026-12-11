@@ -3938,6 +3938,8 @@ int momentum_source_term(dbl f[DIM], /* Body force. */
     GOMA_EH(err, "Problems in suspension_pm_fluid_momentum_source");
   } else if (mp->MomentumSourceModel == SUSPEND || mp->MomentumSourceModel == SUSPENSION) {
     err = suspend_momentum_source(f, df);
+  } else if (mp->MomentumSourceModel == SUSPENSION_MIXTURE) {
+    err = suspend_mixture_momentum_source(f, df);
     GOMA_EH(err, "Problems in suspend_momentum_source");
   } else if (mp->MomentumSourceModel == BOUSS) {
     err = bouss_momentum_source(f, df, 0, TRUE);

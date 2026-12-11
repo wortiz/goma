@@ -54,6 +54,10 @@ EXTERN int suspend_momentum_source /* mm_std_models.c                        */
     (dbl[DIM],                     /* f - Body force.                           */
      MOMENTUM_SOURCE_DEPENDENCE_STRUCT *);
 
+EXTERN int suspend_mixture_momentum_source /* mm_std_models.c                        */
+    (dbl[DIM],                     /* f - Body force.                           */
+     MOMENTUM_SOURCE_DEPENDENCE_STRUCT *);
+
 EXTERN int fill_momentum_source /* mm_std_models.c                           */
     (double[DIM]);              /* f                                         */
 
